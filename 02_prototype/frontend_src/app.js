@@ -489,6 +489,34 @@
       state.charts.surface3d.setTheme();
     }
 
+    if (!state.charts.pareto && $("paretoCanvas") && d.pareto_frontier) {
+      state.charts.pareto = window.GridCharts.mountParetoFrontier($("paretoCanvas"), d.pareto_frontier);
+    } else if (state.charts.pareto) {
+      state.charts.pareto.resize && state.charts.pareto.resize();
+      state.charts.pareto.setTheme();
+    }
+
+    if (!state.charts.radar && $("radarCanvas") && d.radar_modes) {
+      state.charts.radar = window.GridCharts.mountRadarModes($("radarCanvas"), d.radar_modes);
+    } else if (state.charts.radar) {
+      state.charts.radar.resize && state.charts.radar.resize();
+      state.charts.radar.setTheme();
+    }
+
+    if (!state.charts.gov && $("govCanvas") && d.governance_impact) {
+      state.charts.gov = window.GridCharts.mountGovernanceImpact($("govCanvas"), d.governance_impact);
+    } else if (state.charts.gov) {
+      state.charts.gov.resize && state.charts.gov.resize();
+      state.charts.gov.setTheme();
+    }
+
+    if (!state.charts.topk && $("topkCanvas") && d.topk_collab) {
+      state.charts.topk = window.GridCharts.mountTopKCollab($("topkCanvas"), d.topk_collab);
+    } else if (state.charts.topk) {
+      state.charts.topk.resize && state.charts.topk.resize();
+      state.charts.topk.setTheme();
+    }
+
     if (!state.charts.line3d && $("line3dCanvas")) {
       state.charts.line3d = window.GridCharts.mountMultiLine($("line3dCanvas"), d.line_multi, { onHover: showTooltip });
     } else if (state.charts.line3d) {

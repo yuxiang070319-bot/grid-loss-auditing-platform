@@ -1305,6 +1305,677 @@
     };
   }
 
+  // =========================================================================
+  // 7. 精度—通信流量帕累托前沿气泡图 (ECharts 5 · 展现极致省流+零误差作用)
+  // =========================================================================
+  function mountParetoFrontier(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "帕累托前沿气泡图");
+    const { host, chart } = inst;
+    let curData = data;
+
+    function buildOption() {
+      const th = getThemeColors();
+      const pts = (curData && curData.points) || [];
+      const groups = [
+        { name: "本平台零误差前沿", color: th.green },
+        { name: "本平台零改规约", color: th.accent },
+        { name: "传统基线", color: th.ink3 },
+        { name: "无防护粗档", color: th.red }
+      ];
+
+      const series = groups.map((g) => {
+        const items = pts.filter((p) => p.group === g.name).map((p) => {
+          const isZero = p.p95_err === 0 && g.name.includes("零误差");
+          const size = isZero ? 18 : (g.name.includes("本平台") ? 17 : 15);
+          // 针对 8 个实测点手工精配防重叠坐标偏移，确保 100% 零碰字
+          let pos = "top";
+          let off = [0, -4];
+          let shortName = p.name.replace(" (本平台)", "").replace(" (+6B 零误差)", "");
+          if (shortName.includes("Mode B-240")) {
+            pos = "right"; off = [4, -46]; shortName = "B-240 (620B, 0%)";
+          } else if (shortName.includes("Mode B-120")) {
+            pos = "right"; off = [4, -22]; shortName = "B-120 (1.19kB, 0%)";
+          } else if (shortName.includes("Mode C-120")) {
+            pos = "right"; off = [8, 0]; shortName = "C-120/15 (1.93kB, 0%)";
+          } else if (shortName.includes("Mode A-120")) {
+            pos = "top"; off = [0, -6];
+          } else if (shortName.includes("Mode A-60")) {
+            pos = "right"; off = [8, 2];
+          } else if (shortName.includes("无补偿")) {
+            pos = "right"; off = [8, 0];
+          } else if (shortName.includes("原研究")) {
+            pos = "left"; off = [-8, -6];
+          } else if (shortName.includes("15min")) {
+            pos = "left"; off = [-8, 0];
+          }
+          return {
+            name: p.name,
+            value: [p.bytes, p.p95_err, p.saving_pct],
+            raw: p,
+            symbolSize: size,
+            label: {
+              show: true,
+              position: pos,
+              offset: off,
+              distance: 6,
+              formatter: () => shortName,
+              color: isZero ? g.color : th.ink2,
+              fontWeight: isZero ? 700 : 500,
+              fontFamily: FONT_STD,
+              fontSize: 10.5
+            }
+          };
+        });
+        const baseObj = {
+          name: g.name,
+          type: "scatter",
+          data: items,
+          itemStyle: {
+            color: new global.echarts.graphic.RadialGradient(0.35, 0.3, 0.85, [
+              { offset: 0, color: "#FFFFFF" },
+              { offset: 0.28, color: g.color },
+              { offset: 1, color: rgba(g.color, 0.92) }
+            ]),
+            borderColor: th.surface,
+            borderWidth: 2,
+            shadowBlur: 14,
+            shadowColor: rgba(g.color, 0.42)
+          },
+          emphasis: { scale: 1.3 }
+        };
+        if (g.name === "无防护粗档") {
+          baseObj.markLine = {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: th.red, width: 1.4, type: "dashed" },
+            label: {
+              formatter: "δ = 2.0% 误差红线",
+              position: "insideEndTop",
+              color: th.red,
+              backgroundColor: th.isDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.9)",
+              borderRadius: 4,
+              padding: [2, 6],
+              fontFamily: FONT_STD,
+              fontSize: 10.5,
+              fontWeight: 600
+            },
+            data: [{ yAxis: 2.0 }]
+          };
+        }
+        if (g.name === "本平台零误差前沿") {
+          baseObj.markArea = {
+            silent: true,
+            itemStyle: {
+              color: new global.echarts.graphic.LinearGradient(0, 0, 1, 0, [
+                { offset: 0, color: rgba(th.green, th.isDark ? 0.20 : 0.14) },
+                { offset: 1, color: rgba(th.green, 0.02) }
+              ]),
+              borderColor: rgba(th.green, 0.28),
+              borderWidth: 1,
+              borderType: "dashed"
+            },
+            label: {
+              show: true,
+              position: "insideTopRight",
+              color: th.green,
+              fontFamily: FONT_STD,
+              fontSize: 10.5,
+              fontWeight: 700
+            },
+            data: [[{ name: "零误差省流最优前沿", xAxis: 250, yAxis: -0.22 }, { xAxis: 5600, yAxis: 0.72 }]]
+          };
+        }
+        return baseObj;
+      });
+
+      // 叠加平滑帕累托最优包络连线（串联 B-240 -> B-120 -> C-120/15）
+      const frontierPts = pts
+        .filter((p) => p.group === "本平台零误差前沿")
+        .sort((a, b) => a.bytes - b.bytes)
+        .map((p) => [p.bytes, p.p95_err]);
+      if (frontierPts.length >= 2) {
+        series.unshift({
+          name: "_frontier_line",
+          type: "line",
+          silent: true,
+          symbol: "none",
+          data: frontierPts,
+          lineStyle: { color: rgba(th.green, 0.65), width: 2.5, type: "solid" }
+        });
+      }
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_精度与通信字节帕累托前沿"),
+        legend: {
+          top: 6,
+          left: 14,
+          icon: "circle",
+          itemWidth: 9,
+          itemHeight: 9,
+          itemGap: 14,
+          data: groups.map((g) => g.name),
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          formatter: (params) => {
+            const p = params.data && params.data.raw;
+            if (!p) return "";
+            return [
+              `<div style="font-weight:700;margin-bottom:5px;">${p.name}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>DL/T 698 单户日流量</span><strong style="font-variant-numeric:tabular-nums;">${p.bytes} B/日</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>在线求积 P95 误差</span><strong style="color:${p.p95_err === 0 ? th.green : (p.p95_err > 2 ? th.red : th.accent)};font-variant-numeric:tabular-nums;">${Number(p.p95_err).toFixed(3)}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>相对 15min 字节净省</span><strong style="font-variant-numeric:tabular-nums;">${Number(p.saving_pct).toFixed(2)}%</strong></div>`
+            ].join("");
+          }
+        }),
+        grid: { top: 62, left: 56, right: 26, bottom: 44 },
+        xAxis: {
+          type: "value",
+          name: "单户日通信流量 (DL/T 698.45 字节，越左越省流)",
+          nameLocation: "middle",
+          nameGap: 26,
+          min: 0,
+          max: 10000,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 },
+          axisLine: { lineStyle: { color: th.border } },
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, formatter: (v) => (v === 0 ? "0" : `${(v / 1000).toFixed(0)}k B`) }
+        },
+        yAxis: {
+          type: "value",
+          name: "P95 误差 (%)",
+          nameGap: 12,
+          min: -0.5,
+          max: 3.0,
+          interval: 0.5,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5 },
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: {
+            color: th.ink3,
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            formatter: (v) => (v < 0 ? "" : `${Number(v).toFixed(1)}%`)
+          }
+        },
+        series
+      };
+    }
+
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
+
+    return {
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
+    };
+  }
+
+  // =========================================================================
+  // 8. 五维工程综合效能雷达图 (ECharts 5 · 辅助工程选型决策)
+  // =========================================================================
+  function mountRadarModes(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "五维效能雷达图");
+    const { host, chart } = inst;
+    let curData = data;
+
+    function buildOption() {
+      const th = getThemeColors();
+      const inds = (curData && curData.indicators) || [];
+      const ser = (curData && curData.series) || [];
+      const colors = [
+        th.red,
+        th.accent,
+        th.green,
+        th.amber
+      ];
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_五维工程综合效能雷达图"),
+        color: colors,
+        legend: {
+          top: 8,
+          left: 14,
+          icon: "roundRect",
+          itemWidth: 12,
+          itemHeight: 4,
+          itemGap: 14,
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), { trigger: "item" }),
+        radar: {
+          shape: "circle",
+          center: ["50%", "58%"],
+          radius: "61%",
+          splitNumber: 4,
+          indicator: inds,
+          axisName: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 11.5,
+            fontWeight: 600
+          },
+          axisNameGap: 10,
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLine: { lineStyle: { color: th.border } },
+          splitArea: {
+            areaStyle: {
+              color: th.isDark
+                ? ["rgba(56,189,248,0.03)", "rgba(56,189,248,0.06)"]
+                : ["rgba(0,113,227,0.018)", "rgba(0,113,227,0.042)"]
+            }
+          }
+        },
+        series: [
+          {
+            type: "radar",
+            symbol: "circle",
+            symbolSize: 6,
+            data: ser.map((s, idx) => ({
+              name: s.name,
+              value: s.values,
+              lineStyle: {
+                width: idx === 0 ? 1.8 : 2.6,
+                type: idx === 0 ? "dashed" : "solid",
+                color: colors[idx % colors.length],
+                shadowBlur: idx === 0 ? 0 : 8,
+                shadowColor: rgba(colors[idx % colors.length], 0.35)
+              },
+              itemStyle: {
+                color: colors[idx % colors.length],
+                borderColor: th.surface,
+                borderWidth: 1.5
+              },
+              areaStyle: { color: rgba(colors[idx % colors.length], idx === 0 ? 0.08 : 0.16) }
+            }))
+          }
+        ]
+      };
+    }
+
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
+
+    return {
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
+    };
+  }
+
+  // =========================================================================
+  // 9. 防假高损 & 防误报二级分流治理成效双联图 (ECharts 5)
+  // =========================================================================
+  function mountGovernanceImpact(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "防误报治理成效图");
+    const { host, chart } = inst;
+    let curData = data;
+
+    function buildOption() {
+      const th = getThemeColors();
+      const sym = (curData && curData.symmetry) || { labels: [], dlam_p95_pp: [], r95_pct: [] };
+      const tri = (curData && curData.triage) || { single_day_fpr: 99.9, triage_fpr: 0.1, single_day_tpr: 100, triage_tpr: 100 };
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_防假高损与防误报治理成效"),
+        title: [
+          {
+            text: "四维对称防火墙 · 假线损 P95 (pp)",
+            left: "24%",
+            top: 10,
+            textAlign: "center",
+            textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 }
+          },
+          {
+            text: "二级分流 · 1,000 组真/假异常 (%)",
+            left: "72%",
+            top: 10,
+            textAlign: "center",
+            textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 }
+          }
+        ],
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          trigger: "axis",
+          axisPointer: { type: "shadow" }
+        }),
+        grid: [
+          { left: 46, right: "54%", top: 48, bottom: 48 },
+          { left: "56%", right: 24, top: 48, bottom: 48 }
+        ],
+        xAxis: [
+          {
+            gridIndex: 0,
+            type: "category",
+            data: ["非对称失配\n(左矩/梯形)", "对称梯形\n(契约拦截)", "Mode B\n(+6B 配平)"],
+            axisLine: { lineStyle: { color: th.border } },
+            axisTick: { show: false },
+            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+          },
+          {
+            gridIndex: 1,
+            type: "category",
+            data: ["假异常误报率\n(越低越好)", "真窃电检出率\n(越高越好)"],
+            axisLine: { lineStyle: { color: th.border } },
+            axisTick: { show: false },
+            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+          }
+        ],
+        yAxis: [
+          {
+            gridIndex: 0,
+            type: "value",
+            max: 1.4,
+            interval: 0.35,
+            splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+            axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10, formatter: (v) => `${v.toFixed(2)}` }
+          },
+          {
+            gridIndex: 1,
+            type: "value",
+            max: 118,
+            interval: 25,
+            splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+            axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10, formatter: (v) => (v > 100 ? "" : `${v}%`) }
+          }
+        ],
+        series: [
+          {
+            name: "线损偏差 P95 (pp)",
+            type: "bar",
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            barMaxWidth: 36,
+            data: sym.dlam_p95_pp.map((v, i) => {
+              const c = i === 0 ? th.red : (i === 1 ? th.accent : th.green);
+              return {
+                value: v,
+                itemStyle: {
+                  color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: c },
+                    { offset: 1, color: rgba(c, 0.58) }
+                  ]),
+                  borderRadius: [8, 8, 2, 2],
+                  shadowBlur: 10,
+                  shadowOffsetY: 4,
+                  shadowColor: rgba(c, 0.28)
+                }
+              };
+            }),
+            label: {
+              show: true,
+              position: "top",
+              color: th.ink,
+              fontFamily: FONT_STD,
+              fontSize: 11,
+              fontWeight: 700,
+              formatter: (p) => (p.value === 0 ? "0.0000" : `${Number(p.value).toFixed(4)}`)
+            }
+          },
+          {
+            name: "传统单日告警",
+            type: "bar",
+            xAxisIndex: 1,
+            yAxisIndex: 1,
+            barMaxWidth: 28,
+            barGap: "26%",
+            itemStyle: {
+              color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: th.red },
+                { offset: 1, color: rgba(th.red, 0.55) }
+              ]),
+              borderRadius: [8, 8, 2, 2],
+              shadowBlur: 8,
+              shadowOffsetY: 3,
+              shadowColor: rgba(th.red, 0.25)
+            },
+            data: [tri.single_day_fpr, tri.single_day_tpr],
+            label: {
+              show: true,
+              position: "top",
+              color: th.ink2,
+              fontFamily: FONT_STD,
+              fontSize: 10.5,
+              fontWeight: 600,
+              formatter: "传统\n{c}%"
+            }
+          },
+          {
+            name: "本平台二级分流",
+            type: "bar",
+            xAxisIndex: 1,
+            yAxisIndex: 1,
+            barMaxWidth: 28,
+            itemStyle: {
+              color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: th.green },
+                { offset: 1, color: rgba(th.green, 0.60) }
+              ]),
+              borderRadius: [8, 8, 2, 2],
+              shadowBlur: 10,
+              shadowOffsetY: 3,
+              shadowColor: rgba(th.green, 0.28)
+            },
+            data: [tri.triage_fpr, tri.triage_tpr],
+            label: {
+              show: true,
+              position: "top",
+              color: th.green,
+              fontFamily: FONT_STD,
+              fontSize: 10.5,
+              fontWeight: 700,
+              formatter: "本平台\n{c}%"
+            }
+          }
+        ]
+      };
+    }
+
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
+
+    return {
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
+    };
+  }
+
+  // =========================================================================
+  // 10. 回采触发率三级压降与台区 Top-K 协同效能双轴图 (ECharts 5)
+  // =========================================================================
+  function mountTopKCollab(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "Top-K 协同效能图");
+    const { host, chart } = inst;
+    let curData = data;
+
+    function buildOption() {
+      const th = getThemeColors();
+      const stages = (curData && curData.stages) || [];
+      const names = stages.map((s) => s.name);
+      const backfills = stages.map((s) => s.backfill_pct);
+      const savings = stages.map((s) => s.saving_pct);
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_TopK边端协同回采压降"),
+        legend: {
+          top: 6,
+          left: 14,
+          icon: "roundRect",
+          itemWidth: 12,
+          itemHeight: 8,
+          itemGap: 16,
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: (items) => {
+            if (!items || !items.length) return "";
+            const st = stages[items[0].dataIndex];
+            return [
+              `<div style="font-weight:700;margin-bottom:5px;">${st.name.replace("\n", " ")}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>户-日回采触发率</span><strong style="color:${st.backfill_pct > 20 ? th.red : th.amber};font-variant-numeric:tabular-nums;">${st.backfill_pct}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:2px;"><span>全网通信净省点数</span><strong style="color:${th.green};font-variant-numeric:tabular-nums;">${st.saving_pct}%</strong></div>`,
+              `<div style="margin-top:4px;font-size:11px;color:${th.ink3};">精度约束：${st.max_err_note}</div>`
+            ].join("");
+          }
+        }),
+        grid: { top: 64, left: 52, right: 52, bottom: 46 },
+        xAxis: {
+          type: "category",
+          data: names,
+          axisLine: { lineStyle: { color: th.border } },
+          axisTick: { show: false },
+          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+        },
+        yAxis: [
+          {
+            type: "value",
+            name: "回采率 (%)",
+            nameGap: 12,
+            min: 0,
+            max: 100,
+            interval: 25,
+            nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5 },
+            splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+            axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, formatter: "{value}%" }
+          },
+          {
+            type: "value",
+            name: "净省率 (%)",
+            nameGap: 12,
+            min: 0,
+            max: 100,
+            interval: 25,
+            nameTextStyle: { color: th.green, fontFamily: FONT_STD, fontSize: 10.5 },
+            splitLine: { show: false },
+            axisLabel: { color: th.green, fontFamily: FONT_STD, fontSize: 10.5, formatter: "{value}%" }
+          }
+        ],
+        series: [
+          {
+            name: "户-日触发回采率（越低越优）",
+            type: "bar",
+            yAxisIndex: 0,
+            barMaxWidth: 40,
+            data: backfills.map((v, i) => {
+              const c = i === 0 ? th.red : (i === 1 ? th.amber : th.accent);
+              return {
+                value: v,
+                itemStyle: {
+                  color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: c },
+                    { offset: 1, color: rgba(c, 0.56) }
+                  ]),
+                  borderRadius: [8, 8, 2, 2],
+                  shadowBlur: 10,
+                  shadowOffsetY: 4,
+                  shadowColor: rgba(c, 0.28)
+                }
+              };
+            }),
+            label: {
+              show: true,
+              position: "top",
+              color: th.ink,
+              fontFamily: FONT_STD,
+              fontSize: 11,
+              fontWeight: 700,
+              formatter: "{c}%"
+            }
+          },
+          {
+            name: "全网净省点数率（越高越优）",
+            type: "line",
+            yAxisIndex: 1,
+            smooth: 0.28,
+            symbol: "circle",
+            symbolSize: 9,
+            data: savings.map((v, i) => ({
+              value: v,
+              label: {
+                position: i === 0 ? "right" : "top",
+                offset: i === 0 ? [10, 0] : [0, -2]
+              }
+            })),
+            lineStyle: {
+              width: 3,
+              color: th.green,
+              shadowBlur: 8,
+              shadowColor: rgba(th.green, 0.35)
+            },
+            areaStyle: {
+              color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: rgba(th.green, th.isDark ? 0.24 : 0.16) },
+                { offset: 1, color: rgba(th.green, 0.0) }
+              ])
+            },
+            itemStyle: { color: th.green, borderColor: th.surface, borderWidth: 2.2 },
+            label: {
+              show: true,
+              distance: 6,
+              color: th.green,
+              backgroundColor: th.isDark ? "rgba(15,23,42,0.90)" : "rgba(255,255,255,0.95)",
+              borderColor: rgba(th.green, 0.42),
+              borderWidth: 1,
+              borderRadius: 6,
+              padding: [3, 7],
+              fontFamily: FONT_STD,
+              fontSize: 10.5,
+              fontWeight: 700,
+              formatter: "净省 {c}%"
+            }
+          }
+        ]
+      };
+    }
+
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
+
+    return {
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
+    };
+  }
+
   global.GridCharts = {
     getThemeColors,
     mountBar3D,
@@ -1312,6 +1983,10 @@
     mountSurface3D,
     mountMultiLine,
     mountAreaCoverage,
-    mountOscilloscope
+    mountOscilloscope,
+    mountParetoFrontier,
+    mountRadarModes,
+    mountGovernanceImpact,
+    mountTopKCollab
   };
 })(window);

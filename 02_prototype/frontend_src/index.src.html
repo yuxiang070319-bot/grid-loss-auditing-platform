@@ -194,8 +194,8 @@
     <section class="view-panel" id="view-charts3d">
       <div class="view-head">
         <div>
-          <h1 class="view-title">立体 3D 交互数据可视化中心</h1>
-          <p class="view-desc">Apache ECharts + ECharts-GL 专业 WebGL 渲染 · 支持 360° 轨道旋转与滚轮缩放、物理倒角光影、多主题联动与 3x 高清科研图导出</p>
+          <h1 class="view-title">立体 3D 与平台核心效能全景中心</h1>
+          <p class="view-desc">Apache ECharts + ECharts-GL 专业 WebGL 渲染 · 覆盖中德 20.3 万户-日实测：3D 省流矩阵、三维误差地形、帕累托前沿、五维选型雷达、防误报治理与 Top-K 协同</p>
         </div>
         <div class="action-row">
           <button class="btn btn-ghost btn-sm" id="btnReset3DAll" type="button">重置全部 3D 视角</button>
@@ -235,7 +235,65 @@
         </article>
       </div>
 
-      <!-- Full-Width Multi-Series Line Chart -->
+      <!-- Row 2: Pareto Frontier & 5D Engineering Radar -->
+      <div class="grid-2" style="margin-top: 14px;">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">精度—通信字节帕累托前沿 · DL/T 698.45 实测</h2>
+              <p class="card-sub">横轴单户日流量（越左越省流）× 纵轴 P95 误差（越低越准）· 直观展现零误差极致省流区</p>
+            </div>
+            <span class="badge ok">最高净省 93.2%</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <div class="echarts-host" id="paretoCanvas"></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">五维工程综合效能雷达 · 选型决策对比</h2>
+              <p class="card-sub">省流率 / 零误差度 / 光伏抗误触发 / 存量免改兼容 / 实时零滞后五维量化评分</p>
+            </div>
+            <span class="badge info">全场景适配</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <div class="echarts-host" id="radarCanvas"></div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Row 3: Symmetry & Triage Governance Impact + Top-K Edge Collaboration -->
+      <div class="grid-2" style="margin-top: 14px;">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">假线损拦截与防误报二级分流 · 实测治理成效</h2>
+              <p class="card-sub">左侧：四维对称防火墙消除 1.14 pp 假线损 · 右侧：二级分流将误报从 99.9% 压至 0.1%</p>
+            </div>
+            <span class="badge ok">误报压降 99.9%</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <div class="echarts-host" id="govCanvas"></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">触发回采率三级压降 · 台区 Top-K 边端协同效能</h2>
+              <p class="card-sub">197,239 户-日实测：触发回采从 81.63% 压至 0.681%，台区最大误差严格锁定 ≤ 0.20%</p>
+            </div>
+            <span class="badge ok">仅回采 0.681%</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <div class="echarts-host" id="topkCanvas"></div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Row 4: Full-Width Multi-Series Line Chart -->
       <article class="card" style="margin-top: 14px;">
         <div class="card-head">
           <div>

@@ -187,7 +187,7 @@ class TestBackendV2Full(unittest.TestCase):
         self.assertEqual(r_ai.status_code, 200)
         self.assertEqual(r_ai.get_json()["mode"], "builtin_expert")
 
-        # 3D 立体图表数据端点完整性检验
+        # 3D 立体图表与平台效能全景数据端点完整性检验
         r_3d = self.client.get("/api/v1/audit/charts-3d")
         self.assertEqual(r_3d.status_code, 200)
         j3 = r_3d.get_json()
@@ -195,6 +195,10 @@ class TestBackendV2Full(unittest.TestCase):
         self.assertEqual(len(j3["pie3d"]["slices"]), 3)
         self.assertEqual(len(j3["surface3d"]["grid"]), 6)
         self.assertEqual(len(j3["line_multi"]["series"]), 3)
+        self.assertEqual(len(j3["pareto_frontier"]["points"]), 8)
+        self.assertEqual(len(j3["radar_modes"]["indicators"]), 5)
+        self.assertEqual(len(j3["governance_impact"]["symmetry"]["labels"]), 3)
+        self.assertEqual(len(j3["topk_collab"]["stages"]), 4)
 
 
 if __name__ == "__main__":
