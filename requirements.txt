@@ -1,0 +1,19 @@
+# 低压台区线损双侧对称计量与边界感知审计平台 — Python 依赖清单
+# 推荐环境：Python 3.10+
+# 安装命令：pip install -r requirements.txt
+
+# --- Web 服务、路由与密码哈希鉴权 ---
+flask>=3.0
+werkzeug>=3.0
+
+# --- 边端 SDK 数值求积、数据解析与表格读写 ---
+numpy>=1.24
+pandas>=2.0
+openpyxl>=3.1
+scipy>=1.10
+
+# --- 实测验证图表与专利/架构图绘制 ---
+matplotlib>=3.7
+
+# --- 技术解决方案与专利交底书 Word 文档自动化构建 ---
+python-docx>=1.1

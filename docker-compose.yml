@@ -1,0 +1,23 @@
+# 私有服务器 / 内网一键部署编排文件（纯本地闭环，不上传任何数据至云端）
+services:
+  gridloss-platform:
+    build: .
+    container_name: gridloss-audit-v2
+    restart: unless-stopped
+    ports:
+      - "5050:5050"
+    environment:
+      - GRIDLOSS_HOST=0.0.0.0
+      - GRIDLOSS_PORT=5050
+      - GRIDLOSS_THREADS=16
+      - GRIDLOSS_RATE_LIMIT_ENABLED=1
+      - GRIDLOSS_RATE_LIMIT_SCALE=1.0
+      - GRIDLOSS_MAX_HEAVY_INFLIGHT=16
+      - GRIDLOSS_WORKER_POOL_SIZE=8
+      # 生产部署请在 .env 中配置高强度随机串（切勿明文提交至 Git）
+      - GRIDLOSS_SECRET_KEY=${GRIDLOSS_SECRET_KEY:-}
+    volumes:
+      - ./02_prototype/runtime_data:/app/02_prototype/runtime_data
+    # 如需调用宿主机本机 Ollama (11434)，取消下方注释即可通过 host.docker.internal 访问
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

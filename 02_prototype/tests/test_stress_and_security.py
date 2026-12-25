@@ -1,0 +1,223 @@
+# -*- coding: utf-8 -*-
+"""
+低压台区线损精益审计平台 V2 · 高并发压力测试与安全审计套件（tests/test_stress_and_security.py）
+实测覆盖：
+  1. 自助注册安全审计（防 role=admin 越权提权、重复用户名 409、非法字符/短密码 400）
+  2. 纯本地算力隐私锁审计（默认 local_only_mode=True 强阻断公网端点，仅放行 127.0.0.1/私有网段）
+  3. 40 线程高并发混合压力测试（读仿真 + 写审计入库 + SQLite WAL 并发 0 锁冲突 + QPS / P50 / P95 / P99 实测）
+  4. 突发洪峰限流保护（HTTP 429 + Retry-After）与重计算槽位背压保护（HTTP 503 + 槽位归零不泄漏）
+  5. 四大 AI 协议（OpenAI / Gemini / Anthropic / Custom HTTP）请求构造与响应解析验证
+"""
+
+import io
+import json
+import statistics
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+PROTO_DIR = Path(__file__).resolve().parent.parent
+if str(PROTO_DIR) not in sys.path:
+    sys.path.insert(0, str(PROTO_DIR))
+
+from backend import create_app
+from backend.ai_service import AIService
+from backend.concurrency import ConcurrencyGuard
+
+
+class TestStressAndSecurityV2(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.app = create_app(runtime_dir=Path(self.tmp.name))
+        self.app.config["TESTING"] = True
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_01_self_registration_anti_privilege_escalation(self):
+        # 1) 尝试传 role='admin' 越权注册：必须被强制锁死为 engineer
+        r_reg = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "ops_tester", "password": "SafePassword123", "display_name": "台区运维员", "role": "admin"},
+        )
+        self.assertEqual(r_reg.status_code, 201)
+        body = r_reg.get_json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["user"]["role"], "engineer")
+        tok = body["token"]
+
+        # 2) 验证该注册用户无法访问仅限 admin 的用户管理接口（必须 403）
+        r_admin_only = self.client.get("/api/v1/auth/users", headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(r_admin_only.status_code, 403)
+
+        # 3) 重复用户名注册必须 409
+        r_dup = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "ops_tester", "password": "AnotherPassword123"},
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        # 4) 短密码或非法字符用户名必须 400
+        r_bad = self.client.post("/api/v1/auth/register", json={"username": "bad user!", "password": "123"})
+        self.assertEqual(r_bad.status_code, 400)
+
+        # 5) 组织角色分配：由管理员把员工 ops_tester 授权提升为管理员，验证生效；并验证禁止撤掉最后一名管理员
+        adm_tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
+        adm_hdr = {"Authorization": f"Bearer {adm_tok}"}
+        uid = body["user"]["id"]
+        r_promote = self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "admin"})
+        self.assertEqual(r_promote.status_code, 200)
+        self.assertEqual(r_promote.get_json()["user"]["role"], "admin")
+        # 提权后再次访问用户管理接口必须 200
+        self.assertEqual(self.client.get("/api/v1/auth/users", headers={"Authorization": f"Bearer {tok}"}).status_code, 200)
+        # 降回只读员工 viewer，并验证禁止把最后一个 admin(id=1) 降级
+        self.assertEqual(self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "viewer"}).status_code, 200)
+        self.assertEqual(self.client.patch("/api/v1/auth/users/1/role", headers=adm_hdr, json={"role": "viewer"}).status_code, 400)
+
+    def test_02_local_only_privacy_lock_and_multi_protocol_adapters(self):
+        # 登录 admin
+        tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1) 默认开启纯本地隐私锁：即使配置公网 DeepSeek + Key，也必须零出网拦截
+        r_cfg = self.client.post(
+            "/api/v1/ai/config",
+            headers=hdr,
+            json={
+                "provider": "deepseek",
+                "base_url": "https://api.deepseek.com/v1",
+                "model": "deepseek-chat",
+                "api_key": "sk-dummy-test-key-9999",
+                "local_only_mode": True,
+            },
+        )
+        self.assertEqual(r_cfg.status_code, 200)
+        cfg = r_cfg.get_json()["config"]
+        self.assertTrue(cfg["local_only_mode"])
+        self.assertNotIn("sk-dummy-test-key-9999", json.dumps(cfg))
+
+        r_test = self.client.post("/api/v1/ai/test", headers=hdr, json={})
+        self.assertEqual(r_test.status_code, 200)
+        self.assertEqual(r_test.get_json()["mode"], "local_only_blocked")
+
+        r_ana = self.client.post("/api/v1/ai/analyze", headers=hdr, json={"context": {"area": "T007"}, "question": "测试隐私锁"})
+        self.assertEqual(r_ana.status_code, 200)
+        self.assertEqual(r_ana.get_json()["mode"], "builtin_expert_local_only")
+
+        # 2) 验证 4 大主流协议构造与响应解析均精准无误
+        ep1, h1, p1 = AIService._build_protocol_request("openai_compatible", "https://api.openai.com/v1", "gpt-4o-mini", "sk-1", "sys", "usr")
+        self.assertTrue(ep1.endswith("/chat/completions"))
+        self.assertEqual(h1["Authorization"], "Bearer sk-1")
+        self.assertEqual(AIService._extract_protocol_response("openai_compatible", {"choices": [{"message": {"content": "OK-OAI"}}]}), "OK-OAI")
+
+        ep2, h2, p2 = AIService._build_protocol_request("gemini_native", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", "AIza-1", "sys", "usr")
+        self.assertIn("models/gemini-2.5-flash:generateContent", ep2)
+        self.assertEqual(h2["x-goog-api-key"], "AIza-1")
+        self.assertEqual(AIService._extract_protocol_response("gemini_native", {"candidates": [{"content": {"parts": [{"text": "OK-GEM"}]}}]}), "OK-GEM")
+
+        ep3, h3, p3 = AIService._build_protocol_request("anthropic_native", "https://api.anthropic.com/v1", "claude-3-5-sonnet-latest", "sk-ant-1", "sys", "usr")
+        self.assertTrue(ep3.endswith("/messages"))
+        self.assertEqual(h3["x-api-key"], "sk-ant-1")
+        self.assertEqual(h3["anthropic-version"], "2023-06-01")
+        self.assertEqual(AIService._extract_protocol_response("anthropic_native", {"content": [{"type": "text", "text": "OK-CLD"}]}), "OK-CLD")
+
+        ep4, h4, p4 = AIService._build_protocol_request("custom_http", "http://127.0.0.1:8080/infer", "local-llm", "tok-9", "sys", "usr", auth_header="X-Custom-Token")
+        self.assertEqual(h4["X-Custom-Token"], "tok-9")
+        self.assertEqual(AIService._extract_protocol_response("custom_http", {"output": {"text": "OK-CUST"}}), "OK-CUST")
+
+    def test_03_high_concurrency_stress_40_threads_wal_and_metrics(self):
+        # 40 线程 × 400 次高并发混合请求（读 3D 图表 + 实时仿真 + 100 次 SQLite WAL 并发写入）
+        self.app.extensions["concurrency_guard"] = ConcurrencyGuard(
+            rate_limit_enabled=True, rate_scale=20.0, max_heavy_inflight=40, heavy_acquire_timeout_sec=0.5
+        )
+
+        latencies_ms = []
+        errors = []
+        status_counts = {}
+        lock = threading.Lock()
+
+        def worker(i: int):
+            c = self.app.test_client()
+            t0 = time.perf_counter()
+            try:
+                if i % 4 == 0:
+                    r = c.get("/api/v1/audit/charts-3d")
+                elif i % 4 == 1:
+                    r = c.post("/api/v1/audit/simulate/meter", json={"meter_id": "M1", "step_min": 60, "delta_pct": 2.0})
+                elif i % 4 == 2:
+                    r = c.post("/api/v1/audit/simulate/triage", json={"area": "T007", "scenario": "cross_day_shift", "magnitude_pct": 1.5})
+                else:
+                    # 并发写入 SQLite audit_logs（通过 AI 本地专家分析触发写库）
+                    r = c.post("/api/v1/ai/analyze", json={"context": {"area": f"T{(i%15)+1:03d}"}, "question": f"并发压测#{i}"})
+                dt = (time.perf_counter() - t0) * 1000.0
+                with lock:
+                    latencies_ms.append(dt)
+                    status_counts[r.status_code] = status_counts.get(r.status_code, 0) + 1
+                    if r.status_code >= 500:
+                        errors.append(f"HTTP {r.status_code}: {r.get_data(as_text=True)[:120]}")
+            except Exception as e:
+                with lock:
+                    errors.append(str(e))
+
+        total_reqs = 400
+        t_start = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=40) as pool:
+            list(pool.map(worker, range(total_reqs)))
+        wall_sec = max(time.perf_counter() - t_start, 1e-6)
+
+        latencies_ms.sort()
+        p50 = latencies_ms[int(len(latencies_ms) * 0.50)]
+        p95 = latencies_ms[int(len(latencies_ms) * 0.95)]
+        p99 = latencies_ms[min(len(latencies_ms) - 1, int(len(latencies_ms) * 0.99))]
+        qps = total_reqs / wall_sec
+
+        metrics = self.client.get("/api/v1/audit/concurrency").get_json()
+        print(
+            f"\n[STRESS TEST 40-THREADS x {total_reqs} REQS] "
+            f"wall={wall_sec:.2f}s | QPS={qps:.1f} req/s | "
+            f"P50={p50:.1f}ms | P95={p95:.1f}ms | P99={p99:.1f}ms | "
+            f"HTTP_200={status_counts.get(200, 0)} | 5xx_errors={len(errors)} | "
+            f"SQLite_mode={metrics['database']['journal_mode']} | inflight_leak={metrics['inflight_heavy']}"
+        )
+
+        self.assertEqual(len(errors), 0, f"高并发下出现 5xx 或锁错误: {errors[:3]}")
+        self.assertEqual(status_counts.get(200, 0), total_reqs)
+        self.assertEqual(metrics["inflight_heavy"], 0)
+        self.assertEqual(metrics["database"]["journal_mode"].lower(), "wal")
+
+    def test_04_rate_limit_429_and_backpressure_503_protection(self):
+        # 1) 测试突发流量触发标准 429 限流（防刷雪崩）
+        guard = ConcurrencyGuard(rate_limit_enabled=True, rate_scale=1.0, max_heavy_inflight=2, heavy_acquire_timeout_sec=0.01)
+        self.app.extensions["concurrency_guard"] = guard
+        codes = []
+        retry_after_seen = False
+        for _ in range(15):
+            r = self.client.post("/api/v1/ai/analyze", json={"context": {}, "question": "burst"}, headers={"X-Forwarded-For": "10.9.8.7"})
+            codes.append(r.status_code)
+            if r.status_code == 429 and r.headers.get("Retry-After"):
+                retry_after_seen = True
+        self.assertIn(429, codes, "突发超限流量应触发 HTTP 429 限流保护")
+        self.assertTrue(retry_after_seen, "429 响应应携带标准 Retry-After 响应头")
+
+        # 2) 测试重计算槽位满载时触发 HTTP 503 快速背压且释放后归零
+        guard2 = ConcurrencyGuard(rate_limit_enabled=False, max_heavy_inflight=1, heavy_acquire_timeout_sec=0.01)
+        self.app.extensions["concurrency_guard"] = guard2
+        acquired = guard2._heavy_sem.acquire(blocking=False)
+        self.assertTrue(acquired)
+        try:
+            r503 = self.client.post("/api/v1/ai/analyze", json={"context": {}, "question": "overload"})
+            self.assertEqual(r503.status_code, 503)
+            self.assertTrue(bool(r503.headers.get("Retry-After")))
+            self.assertEqual(r503.get_json()["code"], "OVERLOADED_BACKPRESSURE")
+        finally:
+            guard2._heavy_sem.release()
+        self.assertEqual(guard2.get_metrics()["inflight_heavy"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

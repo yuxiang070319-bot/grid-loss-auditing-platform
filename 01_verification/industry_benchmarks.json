@@ -1,0 +1,84 @@
+{
+  "meta": {
+    "title": "低压台区线损计量与用电信息采集现实行业标准与参数基准库",
+    "verified_date": "2026-12-24",
+    "note": "全部参数均来自公开国家/行业标准及电网主流技术规范，用于协议栈字节流量测算、器件底噪预算与工程约束设计。"
+  },
+  "protocol_dlt698_45": {
+    "standard": "DL/T 698.45 面向对象用电信息数据交换协议",
+    "encoding": "A-XDR (TLV 类型-长度-值自描述编码)",
+    "link_layer_overhead_bytes": {
+      "start_char": 1,
+      "length_field": 2,
+      "control_field": 1,
+      "address_field_typical": 6,
+      "hcs": 2,
+      "fcs": 2,
+      "end_char": 1,
+      "total_typical_link_bytes": 15
+    },
+    "apdu_request_bytes_typical": 42,
+    "apdu_header_per_response_frame_bytes": 28,
+    "max_frame_payload_bytes_typical": 512,
+    "point_payload_bytes": {
+      "single_active_power_point_axdr_bytes": 18,
+      "single_active_power_point_desc": "含时标 date_time_s(8B) + 双向有功功率 double-long(2×5B，含类型标签)，精简功率断面口径",
+      "full_15min_freeze_record_axdr_bytes": 85,
+      "full_15min_freeze_record_desc": "含正反向电量、三相电压/电流/功率/因数等全量 15 min 曲线冻结记录，单户96点含分帧约 8~15 KB",
+      "boundary_scalar_extension_bytes": 6,
+      "boundary_scalar_extension_desc": "Mode B 零点半窗不对称校正标量 ΔE_bnd(d)，A-XDR float32/double-long(1B类型+4B值+1B校验/属性索引)"
+    },
+    "trigger_signaling_roundtrip_bytes": 96,
+    "trigger_signaling_desc": "主站/边端触发补发信令交互（请求+应答帧头尾+OAD范围选择器）",
+    "typical_retransmission_overhead_ratio": 0.03,
+    "typical_retransmission_desc": "4G/5G/专网上行与弱信号台区平均重传冗余估算系数（3%）"
+  },
+  "edge_hardware_ttu": {
+    "device": "国网/南网台区智能融合终端（TTU / SCU）",
+    "architecture": "硬件平台化 + 嵌入式 Linux + Docker 容器化 APP",
+    "cpu_spec": "国产工业级多核 ARM ≥ 1.0~1.2 GHz",
+    "ram_mb_min": 1024,
+    "ram_mb_high_end": 2048,
+    "flash_gb_range": "4~16 GB",
+    "downlink_comm": "HPLC（Q/GDW 11612，2~12 MHz OFDM，物理层速率 2~10 Mbps）+ HRF 微功率无线双模",
+    "uplink_comm": "4G/5G 蜂窝物联网 / 电力专网 / 光纤（内置国密 SM1/SM2/SM3/SM4 安全芯片）",
+    "engineering_implication": "无需改造存量智能电表硬件/固件；本地表计→TTU 保持 15 min 常规抄读，核心算法以轻量级 Docker APP 部署在 TTU 边侧，直接压降 TTU→主站上行流量与云端入库负载。"
+  },
+  "metrology_accuracy_standards": {
+    "meter_standard": "GB/T 17215.321—2021 静止式有功电能表",
+    "meter_grades": {
+      "D_0.2S": { "legacy": "0.2S级", "max_error_pct": 0.2, "application": "关口与配变高精度考核总表" },
+      "C_0.5S": { "legacy": "0.5S级", "max_error_pct": 0.5, "application": "公变考核总表 / 工商业计量" },
+      "B_1.0":  { "legacy": "1.0级",  "max_error_pct": 1.0, "application": "普通居民/一般工商业户表" },
+      "A_2.0":  { "legacy": "2.0级",  "max_error_pct": 2.0, "application": "老旧存量民用单相电表" }
+    },
+    "ct_standard": "GB/T 20840.2 测量用特殊用途电流互感器（0.2S / 0.5S）",
+    "ct_02S_limits": {
+      "1pct_Ipr":  { "ratio_error_pct": 0.75, "phase_error_min": 30 },
+      "5pct_Ipr":  { "ratio_error_pct": 0.35, "phase_error_min": 15 },
+      "20pct_Ipr": { "ratio_error_pct": 0.20, "phase_error_min": 10 },
+      "100pct_Ipr":{ "ratio_error_pct": 0.20, "phase_error_min": 10 }
+    },
+    "ct_05S_limits": {
+      "1pct_Ipr":  { "ratio_error_pct": 1.50, "phase_error_min": 90 },
+      "5pct_Ipr":  { "ratio_error_pct": 0.75, "phase_error_min": 45 },
+      "20pct_Ipr": { "ratio_error_pct": 0.50, "phase_error_min": 30 },
+      "100pct_Ipr":{ "ratio_error_pct": 0.50, "phase_error_min": 30 }
+    }
+  },
+  "line_loss_governance": {
+    "standard": "DL/T 686—2018 电力网电能损耗计算导则 & 国网同期线损精益化管理要求",
+    "normal_band_pct": [0.0, 7.0],
+    "high_loss_threshold_pct": 7.0,
+    "severe_high_loss_pct": 10.0,
+    "negative_loss_threshold_pct": 0.0,
+    "target_qualification_rate_pct": "90% ~ 95%+",
+    "pv_penetration_critical_pct": 60.0,
+    "reality_pain_points": [
+      "TTU→主站 4G/5G 上行高并发流量与 DL/T 698.45 A-XDR 报文膨胀（15 min 曲线 8~15 KB/户·日）",
+      "老旧台区改造过渡期及日冻结表码偶发漏抄时的功率断面反算口径失配",
+      "高比例分布式光伏午间潮流反转引发的双向计量口径紊乱与负损/高损假象",
+      "总表与分表抄表时钟偏差、三相不平衡与小户数台区经验误差带外推失灵"
+    ]
+  }
+}

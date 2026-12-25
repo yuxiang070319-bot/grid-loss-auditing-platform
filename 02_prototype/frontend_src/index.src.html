@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="frost" data-motion="spring">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台区线损精益审计平台 · GridLoss Studio V2</title>
+  <style>
+/*__INJECT_CSS__*/
+  </style>
+</head>
+<body>
+  <!-- Subtle Ambient Liquid Depth -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Floating Liquid Glass Topbar -->
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">台区线损精益审计平台</div>
+        <div class="brand-sub">表码优先 · 双侧对称 · 边界闭环 V2.0</div>
+      </div>
+    </div>
+
+    <nav class="topbar-nav" aria-label="主功能导航">
+      <div class="nav-pill-track" id="navTrack">
+        <div class="nav-indicator" id="navIndicator" aria-hidden="true"></div>
+        <button class="nav-btn active" data-view="overview" type="button">总览驾驶舱</button>
+        <button class="nav-btn" data-view="charts3d" type="button">立体 3D 图表</button>
+        <button class="nav-btn" data-view="meter" type="button">边界示波器</button>
+        <button class="nav-btn" data-view="symmetry" type="button">对称防火墙</button>
+        <button class="nav-btn" data-view="triage" type="button">分流工单台</button>
+        <button class="nav-btn" data-view="ingest" type="button">数据与 AI</button>
+      </div>
+    </nav>
+
+    <div class="topbar-right">
+      <span class="status-chip offline" id="runtimeChip" title="点击检测后端连接状态">
+        <span class="chip-dot"></span>
+        <span id="runtimeChipText">离线仿真内核</span>
+      </span>
+      <button class="user-pill" id="btnAuthTrigger" type="button" title="账号登录与权限管理">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+        <span id="userPillName">未登录</span>
+      </button>
+      <button class="icon-btn" id="btnOpenSettings" type="button" aria-label="系统设置与主题" title="主题配色 · 动效 · API Key · 运维设置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="main-wrap" role="main">
+    <!-- ==================== VIEW 1: OVERVIEW ==================== -->
+    <section class="view-panel active" id="view-overview">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">端-边-云线损治理总览</h1>
+          <p class="view-desc">中国 15 台区 197,239 户-日实测 + 德国 OPSD 6,466 表-日跨网验证 · 全链实测指标零虚构</p>
+        </div>
+        <div class="action-row">
+          <button class="btn btn-ghost btn-sm" type="button" data-jump="charts3d">打开 3D 立体看板</button>
+          <button class="btn btn-primary btn-sm" type="button" data-jump="ingest">上传数据 / AI 诊断</button>
+        </div>
+      </div>
+
+      <!-- 4 Compact Apple-HIG KPI Cards -->
+      <div class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-label">产消者通信净省（Mode B-120）</div>
+          <div class="kpi-val tabular" id="kpiSaving">86.46%</div>
+          <div class="kpi-delta pos">DL/T 698 字节净省 86.95% · 零误差</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">光伏产消者精确闭环（Mode A-60）</div>
+          <div class="kpi-val tabular">67.03%</div>
+          <div class="kpi-delta info">原 E8 仅 4.8% · 白天误触发 0.00%</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">30 日跨日残差自动相消（60min）</div>
+          <div class="kpi-val tabular">0.0240%</div>
+          <div class="kpi-delta pos">单日 P95 0.4982% → 缩减至 4.81%</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">四维对称治理与二级分流</div>
+          <div class="kpi-val tabular">99.9% → 0.1%</div>
+          <div class="kpi-delta warn">假异常误报率压降 · 真异常 100% 检出</div>
+        </article>
+      </div>
+
+      <!-- Interactive End-Edge-Cloud Architecture Flow -->
+      <article class="card" style="margin-top: 14px;">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">端-边-云三层协同计量与通信治理架构</h2>
+            <p class="card-sub">遵循 DL/T 698.45 与 Q/GDW 11612 HPLC 规约 · 点击层级查看核心硬件与算法约束</p>
+          </div>
+          <span class="badge ok">200 户 TTU 耗时 &lt; 10 ms</span>
+        </div>
+        <div class="arch-flow" id="archFlow">
+          <div class="arch-stage active" data-stage="end" tabindex="0">
+            <div class="arch-step-tag">端侧 · 智能电表 / 0.5S 总表</div>
+            <div class="arch-stage-title">双通道表码优先 + 15min 曲线采集</div>
+            <p class="arch-stage-desc">Level 0 日冻结表码（±0.5%～1.0% 级）绝对优先；双向分离正/反向通道，杜绝净负荷相消。</p>
+            <div class="arch-metrics"><span>HPLC 速率 0.5–4 Mbps</span><span>单点约 85 B</span></div>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-stage" data-stage="edge" tabindex="0">
+            <div class="arch-step-tag">边侧 · 台区融合终端 TTU</div>
+            <div class="arch-stage-title">113 点环形缓冲 + Mode A/B/C 编码</div>
+            <p class="arch-stage-desc">本地缓存前日末与次日初半窗，执行式(10b)精确日界判定、Mode B 6 字节配平与 Top-K 协同回采。</p>
+            <div class="arch-metrics"><span>200 户仅占 94.5 KB RAM</span><span>单户耗时 0.05 ms</span></div>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-stage" data-stage="cloud" tabindex="0">
+            <div class="arch-step-tag">云侧 · 主站审计网关 + AI 诊断</div>
+            <div class="arch-stage-title">四维对称拦截 + 动态置信带分流</div>
+            <p class="arch-stage-desc">强制供售两侧算法/步长/相位/通道同契约；3 日 Telescoping 过滤跨日移位假告警，AI 输出处置工单。</p>
+            <div class="arch-metrics"><span>T007 覆盖 77% → 100%</span><span>Top-K 0.681% 回采</span></div>
+          </div>
+        </div>
+        <div class="arch-detail-bar" id="archDetailBar">
+          当前焦点（端侧）：严格遵循《GB/T 17215.321—2021》与《DL/T 698.45》规约，表码可用时直接走 Level 0 冻结表码；仅在表码缺测或分时段线损溯源时启用曲线积分并下发至 TTU 边侧降频引擎。
+        </div>
+      </article>
+
+      <!-- Dual Charts on Overview -->
+      <div class="grid-2" style="margin-top: 14px;">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">多步长跨日 Telescoping 误差衰减曲线</h2>
+              <p class="card-sub">中国 15 台区聚合 P95（1 日 → 30 日，残差严格按 1/D 衰减）</p>
+            </div>
+            <span class="badge info">实测收敛</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <canvas id="ovLineCanvas"></canvas>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">15 台区冷启动动态置信带覆盖率跃迁</h2>
+              <p class="card-sub">静态固定阈值（LOAO）vs 户数自适配 95% 动态置信带</p>
+            </div>
+            <span class="badge ok">T007 2户达 100%</span>
+          </div>
+          <div class="chart-canvas-wrap chart-md">
+            <canvas id="ovCovCanvas"></canvas>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: 3D CHARTS STUDIO ==================== -->
+    <section class="view-panel" id="view-charts3d">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">立体 3D 交互数据可视化中心</h1>
+          <p class="view-desc">原生硬件加速 Canvas 3D 投影 · 支持鼠标拖拽 360° 惯性旋转、悬浮高精度读数与多主题实时联动</p>
+        </div>
+        <div class="action-row">
+          <button class="btn btn-ghost btn-sm" id="btnReset3DAll" type="button">重置全部 3D 视角</button>
+          <button class="btn btn-primary btn-sm" id="btnAutoSpin" type="button">开启柔和自转</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- 3D Bar Chart -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">3D 立体柱状图 · 五类降频策略净省率矩阵</h2>
+              <p class="card-sub">中国普通用户 / 光伏产消者 / 德国 OPSD × 五类策略实测净省率（δ=2%）</p>
+            </div>
+            <div class="chart-toolbar">
+              <span class="chart-hint">拖拽旋转</span>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap chart-tall">
+            <canvas id="bar3dCanvas"></canvas>
+          </div>
+        </article>
+
+        <!-- 3D Pie Chart -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">3D 立体饼图 · 光伏产消者运行日分流构成</h2>
+              <p class="card-sub">悬停或点击扇区弹簧弹射 · 支持一键对比原 E8 盲回退结构</p>
+            </div>
+            <div class="seg-group" id="pie3dModeGroup">
+              <button class="seg-btn active" data-piemode="mode_a" type="button">Mode A-60</button>
+              <button class="seg-btn" data-piemode="legacy" type="button">原研究 E8</button>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap chart-tall">
+            <canvas id="pie3dCanvas"></canvas>
+          </div>
+        </article>
+      </div>
+
+      <div class="grid-2" style="margin-top: 14px;">
+        <!-- 3D Surface Chart -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">3D 立体误差曲面地形图 · 间隔 × 负荷波动分档</h2>
+              <p class="card-sub">30–240 min 间隔 × 6 组用户波动档位复合梯形 P95 实测误差三维地形</p>
+            </div>
+            <span class="badge warn">峰值 16.10%</span>
+          </div>
+          <div class="chart-canvas-wrap chart-tall">
+            <canvas id="surface3dCanvas"></canvas>
+          </div>
+        </article>
+
+        <!-- Multi-Series Line Chart -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">多系列交互折线图 · 60 / 120 / 240 min 跨日衰减</h2>
+              <p class="card-sub">滑动十字准星对比不同粗档步长在 1~30 日核算窗口的聚合误差收敛</p>
+            </div>
+            <span class="badge info">Telescoping 定理</span>
+          </div>
+          <div class="chart-canvas-wrap chart-tall">
+            <canvas id="line3dCanvas"></canvas>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: BOUNDARY OSCILLOSCOPE ==================== -->
+    <section class="view-panel" id="view-meter">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">日界半窗示波器与 Mode A / B / C 实时仿真</h1>
+          <p class="view-desc">直观解析“中间全抵消、误差只留日界半窗”定理，实时对比三模式误差与 DL/T 698.45 真实通信字节</p>
+        </div>
+      </div>
+
+      <article class="card">
+        <div class="control-bar">
+          <div class="field inline-field">
+            <label class="field-label" for="selMeter">实测典型用户日</label>
+            <select class="select" id="selMeter"></select>
+          </div>
+          <div class="field inline-field">
+            <label class="field-label">粗档上报步长</label>
+            <div class="seg-group" id="stepSegGroup">
+              <button class="seg-btn" data-step="30" type="button">30 min</button>
+              <button class="seg-btn active" data-step="60" type="button">60 min</button>
+              <button class="seg-btn" data-step="120" type="button">120 min</button>
+              <button class="seg-btn" data-step="240" type="button">240 min</button>
+            </div>
+          </div>
+          <div class="field inline-field" style="min-width: 190px;">
+            <label class="field-label" for="rngDelta">误差阈值 δ：<strong id="valDelta" class="tabular">2.0%</strong></label>
+            <input class="range-input" id="rngDelta" type="range" min="0.5" max="5.0" step="0.5" value="2.0" />
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnAskAIMeter" type="button">AI 诊断此用户日</button>
+        </div>
+
+        <div class="meter-banner" id="meterMetaBanner"></div>
+
+        <div class="chart-canvas-wrap chart-tall" style="margin-top: 10px;">
+          <canvas id="oscCanvas"></canvas>
+        </div>
+      </article>
+
+      <div class="grid-3" id="modeCompareGrid" style="margin-top: 14px;"></div>
+    </section>
+
+    <!-- ==================== VIEW 4: SYMMETRY FIREWALL ==================== -->
+    <section class="view-panel" id="view-symmetry">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">四维对称契约防火墙与故障注入演练</h1>
+          <p class="view-desc">验证供售两侧算子、时间步长、窗口相位或正反向通道任一维度失配引发的虚假线损雪崩及网关自动拦截</p>
+        </div>
+      </div>
+
+      <div class="grid-1-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">故障场景配置面板</h2>
+              <p class="card-sub">选择实测台区并注入供售两侧不对称故障</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="field">
+              <label class="field-label" for="symArea">测试台区</label>
+              <select class="select" id="symArea"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="symOp">售电侧算子配置</label>
+              <select class="select" id="symOp">
+                <option value="rect_left">故障注入：左侧矩形（供售算子失配）</option>
+                <option value="trapz">合规配置：对称复合梯形（与供侧同算子）</option>
+                <option value="mode_b">终极方案：双侧 Mode B 零点单标量配平</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="symPhase">表计时钟相位偏移</label>
+              <select class="select" id="symPhase">
+                <option value="0">0 min（时钟严格同步）</option>
+                <option value="15">15 min（故障注入：售电侧整体滞后 1 步）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="symStep">核算步长</label>
+              <select class="select" id="symStep">
+                <option value="60">60 min（标准降频档）</option>
+                <option value="120">120 min（深度省流档）</option>
+                <option value="240">240 min（极限低频档）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="symLam">真实物理线损率 λ₀：<strong id="symLamVal" class="tabular">5.0%</strong></label>
+              <input class="range-input" id="symLam" type="range" min="2" max="12" step="0.5" value="5.0" />
+            </div>
+            <button class="btn btn-primary" id="btnRunSym" type="button">执行四维契约校验</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">主站四维网关实时审计结果</h2>
+              <p class="card-sub">无防护原始计算 vs 四维对称网关自动对齐拦截后</p>
+            </div>
+            <span class="badge ok" id="symGateBadge">待检</span>
+          </div>
+          <div class="dim-grid" id="symDimGrid"></div>
+          <div class="grid-2" id="symCompareCards" style="margin-top: 12px;"></div>
+          <div class="verdict-banner safe" id="symVerdict" style="margin-top: 12px;"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: TRIAGE WORKBENCH ==================== -->
+    <section class="view-panel" id="view-triage">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">动态置信带 + 3 日 Telescoping 二级分流工单台</h1>
+          <p class="view-desc">区分“单日跨日冻结移位假异常”与“持续窃电/漏计真异常”，消除 99.9% 无效现场派单</p>
+        </div>
+      </div>
+
+      <div class="grid-1-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">台区异常工单模拟</h2>
+              <p class="card-sub">内置 T007（2 户极端低户数）等典型实测台区</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="field">
+              <label class="field-label" for="triArea">实测台区</label>
+              <select class="select" id="triArea"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="triScenario">异常注入工况</label>
+              <select class="select" id="triScenario">
+                <option value="cross_day_shift">假异常：跨日边界移位（前跌后补）</option>
+                <option value="neg_loss_shift">假异常：冻结超前引发单日负线损</option>
+                <option value="true_theft">真异常：持续窃电 / 互感器欠计</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="triMag">异常扰动幅度：<strong id="triMagVal" class="tabular">1.5%</strong></label>
+              <input class="range-input" id="triMag" type="range" min="0.5" max="8.0" step="0.5" value="1.5" />
+            </div>
+            <button class="btn btn-primary" id="btnRunTriage" type="button">运行二级分流研判</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">三日连续滑动窗口审计结论</h2>
+              <p class="card-sub">单日传统告警 vs 3 日聚合闭环核验</p>
+            </div>
+            <span class="badge info" id="triStatusBadge">就绪</span>
+          </div>
+          <div id="triResultBox"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 6: INGEST & AI STUDIO ==================== -->
+    <section class="view-panel" id="view-ingest">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">外部数据安全接入与 AI 智能诊断中心</h1>
+          <p class="view-desc">支持 CSV / XLSX / JSON 文件上传、TTU Webhook 接入，以及挂载外部大模型 API Key 开展专家级线损归因</p>
+        </div>
+        <div class="action-row">
+          <button class="btn btn-ghost btn-sm" id="btnDownloadTpl" type="button">下载标准 96 点 CSV 模板</button>
+          <button class="btn btn-ghost btn-sm" id="btnOpenAISettings" type="button">配置外部 AI API Key</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Upload & Dataset Management -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">安全文件上传与 SDK 自动校验入库</h2>
+              <p class="card-sub">自动执行 NaN 门控拒绝插补、96/97/113 点适配与 Mode A/B 批量核算</p>
+            </div>
+            <span class="badge info">CSV / XLSX / JSON</span>
+          </div>
+
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="点击或拖拽上传台区功率数据文件">
+            <input type="file" id="fileInput" accept=".csv,.xlsx,.json" hidden />
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <div class="dropzone-title">拖拽文件到此处，或点击选择本地数据文件</div>
+            <div class="dropzone-hint">支持 UTF-8 CSV / Excel XLSX / JSON（单文件 ≤ 20 MB，含 p_0..p_95 或 p_net_ext 列）</div>
+          </div>
+
+          <div class="upload-opts">
+            <div class="field inline-field">
+              <label class="field-label" for="upStep">评估步长</label>
+              <select class="select" id="upStep">
+                <option value="60">60 min</option>
+                <option value="120">120 min</option>
+                <option value="30">30 min</option>
+                <option value="240">240 min</option>
+              </select>
+            </div>
+            <div class="field inline-field">
+              <label class="field-label" for="upDelta">门限 δ (%)</label>
+              <input class="input" id="upDelta" type="number" step="0.5" min="0.5" max="10" value="2.0" />
+            </div>
+            <button class="btn btn-primary btn-sm" id="btnRefreshDatasets" type="button">刷新数据集</button>
+          </div>
+
+          <div id="uploadResultBox" style="margin-top: 10px;"></div>
+
+          <div class="subhead-row" style="margin-top: 14px;">
+            <span class="field-label">已入库数据集维护清单</span>
+            <span class="card-sub" id="datasetCountLbl">0 批次</span>
+          </div>
+          <div class="dataset-list" id="datasetList"></div>
+        </article>
+
+        <!-- AI Diagnostic Center -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">AI 线损专家诊断与处置建议引擎</h2>
+              <p class="card-sub">接入外部大模型 API Key 实时推理；未配置时自动回退内置领域规则引擎</p>
+            </div>
+            <span class="badge ok" id="aiEngineBadge">内置专家规则引擎</span>
+          </div>
+
+          <div class="form-stack">
+            <div class="field">
+              <label class="field-label" for="aiContextScope">分析上下文来源</label>
+              <select class="select" id="aiContextScope">
+                <option value="current_sim">当前示波器 + 对称网关 + 分流工单综合快照</option>
+                <option value="latest_dataset">最近一次上传/入库的真实台区数据集</option>
+                <option value="verification_global">全量中国 15 台区 + 德国 OPSD 总体治理指标</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="aiQuestion">诊断问题或运维指令</label>
+              <textarea class="textarea" id="aiQuestion" rows="3" placeholder="例如：请分析当前高光伏渗透台区为何原 E8 方案触发率过高，并给出 TTU 上线 Mode A/B 切换与运维派单建议。">请结合当前台区实测数据，给出降频策略选型（Mode A/B/C）、四维对称拦截要点以及防误报派单落地建议。</textarea>
+            </div>
+            <div class="action-row">
+              <button class="btn btn-primary" id="btnRunAI" type="button">生成 AI 诊断报告</button>
+              <button class="btn btn-ghost btn-sm" id="btnCopyAI" type="button">复制结论</button>
+            </div>
+          </div>
+
+          <div class="ai-output-box" id="aiOutputBox">
+            <div class="ai-placeholder">点击“生成 AI 诊断报告”立即启动分析。如需接入 DeepSeek / OpenAI / 通义千问 / Gemini 等外部大模型，请点击右上角齿轮 →「AI 模型配置」填入您的 API Key。</div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Glass Tooltip for all 2D/3D Charts -->
+  <div class="chart-tooltip" id="chartTooltip" role="status" aria-live="polite"></div>
+
+  <!-- Right-side Apple Settings & Maintenance Drawer (Symmetric Enter/Exit) -->
+  <div class="scrim" id="drawerScrim" aria-hidden="true"></div>
+  <aside class="drawer" id="settingsDrawer" aria-label="系统设置与平台维护" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <div class="card-title">系统设置与平台维护</div>
+        <div class="card-sub">外观主题 · 动效质感 · 外部 AI · 账号与接口权限</div>
+      </div>
+      <button class="icon-btn" id="btnCloseDrawer" type="button" aria-label="关闭设置抽屉">✕</button>
+    </div>
+
+    <div class="drawer-tabs" role="tablist">
+      <button class="drawer-tab active" data-dtab="appearance" type="button">主题动效</button>
+      <button class="drawer-tab" data-dtab="ai" type="button">AI 模型</button>
+      <button class="drawer-tab" data-dtab="account" type="button">账号权限</button>
+      <button class="drawer-tab" data-dtab="api" type="button">外部接入</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Tab 1: Appearance & Motion -->
+      <div class="drawer-pane active" id="dpane-appearance">
+        <div class="field-label" style="margin-bottom: 8px;">界面主题配色（实时联动 3D 图表）</div>
+        <div class="theme-grid" id="themeGrid">
+          <button class="theme-swatch active" data-theme-pick="frost" type="button">
+            <span class="swatch-preview" style="background: linear-gradient(135deg, #EEF3FA 0%, #FFFFFF 55%, #0071E3 100%);"></span>
+            <span class="swatch-name">冰雾浅蓝</span>
+            <span class="swatch-desc">macOS 浅色毛玻璃</span>
+          </button>
+          <button class="theme-swatch" data-theme-pick="obsidian" type="button">
+            <span class="swatch-preview" style="background: linear-gradient(135deg, #0B0E14 0%, #1C2333 60%, #2997FF 100%);"></span>
+            <span class="swatch-name">深空曜石</span>
+            <span class="swatch-desc">暗夜调度控制台</span>
+          </button>
+          <button class="theme-swatch" data-theme-pick="emerald" type="button">
+            <span class="swatch-preview" style="background: linear-gradient(135deg, #EAF4F0 0%, #FFFFFF 55%, #0D9488 100%);"></span>
+            <span class="swatch-name">能源翠绿</span>
+            <span class="swatch-desc">双碳电网清新风</span>
+          </button>
+          <button class="theme-swatch" data-theme-pick="amber" type="button">
+            <span class="swatch-preview" style="background: linear-gradient(135deg, #F8F3EA 0%, #FFFDF9 55%, #C26D1F 100%);"></span>
+            <span class="swatch-name">暮光暖金</span>
+            <span class="swatch-desc">光伏暖纸极简风</span>
+          </button>
+          <button class="theme-swatch" data-theme-pick="indigo" type="button">
+            <span class="swatch-preview" style="background: linear-gradient(135deg, #0D1024 0%, #1B2145 55%, #6366F1 100%);"></span>
+            <span class="swatch-name">靛蓝星海</span>
+            <span class="swatch-desc">极夜霓虹深邃蓝</span>
+          </button>
+        </div>
+
+        <div class="divider-line"></div>
+        <div class="field">
+          <label class="field-label">交互与动效模式（Apple 流体物理引擎）</label>
+          <div class="seg-group" id="motionSegGroup" style="width: 100%;">
+            <button class="seg-btn active" data-motion-pick="spring" type="button" style="flex:1;">流畅弹簧 &amp; 惯性</button>
+            <button class="seg-btn" data-motion-pick="reduced" type="button" style="flex:1;">减弱动效（省电无障碍）</button>
+          </div>
+        </div>
+        <p class="card-sub" style="margin-top: 8px;">所有主题与动效偏好均自动保存至本地浏览器，重新打开页面即时还原。</p>
+      </div>
+
+      <!-- Tab 2: External AI API Key -->
+      <div class="drawer-pane" id="dpane-ai">
+        <div class="sub-card" style="margin-bottom: 12px;">
+          <div class="subhead-row">
+            <span class="field-label">纯本地算力隐私锁（防数据上传云端）</span>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+              <input type="checkbox" id="aiLocalOnly" checked />
+              <strong id="aiLocalOnlyLabel" style="color:var(--green);">已开启 · 仅限本地</strong>
+            </label>
+          </div>
+          <div class="card-sub" style="margin-top:5px;">默认强制锁死仅允许本地规则引擎与本机/内网大模型（如 <code>127.0.0.1:11434</code> Ollama / vLLM），杜绝台区敏感数据外传云端；取消勾选后才允许按需调用外部云端 API。</div>
+        </div>
+
+        <div class="field-label">全协议大模型 API 接入（本地 / 外部均支持）</div>
+        <p class="card-sub" style="margin: 4px 0 12px;">原生适配本地 Ollama/vLLM 以及 OpenAI、Google Gemini、DeepSeek、豆包（火山方舟）、通义千问、Anthropic Claude、智谱、Kimi 及任意自定义 HTTP 协议。密钥脱敏存储。</p>
+        <div class="form-stack">
+          <div class="field">
+            <label class="field-label" for="aiPreset">快速预设厂商</label>
+            <select class="select" id="aiPreset">
+              <option value="builtin_expert">内置本地电力专家引擎（默认 · 零延迟免配）</option>
+              <option value="ollama">本地 Ollama · 127.0.0.1:11434/v1（本地大模型免 Key）</option>
+              <option value="deepseek">DeepSeek · api.deepseek.com/v1（OpenAI 协议）</option>
+              <option value="openai">OpenAI · api.openai.com/v1（OpenAI 协议）</option>
+              <option value="gemini">Google Gemini · generativelanguage.googleapis.com（Gemini 原生协议）</option>
+              <option value="doubao">豆包 / 火山方舟 Ark · ark.cn-beijing.volces.com/api/v3</option>
+              <option value="qwen">通义千问 DashScope · compatible-mode/v1</option>
+              <option value="anthropic">Anthropic Claude · api.anthropic.com/v1（Claude 原生协议）</option>
+              <option value="zhipu">智谱 GLM · open.bigmodel.cn/api/paas/v4</option>
+              <option value="moonshot">Moonshot Kimi · api.moonshot.cn/v1</option>
+              <option value="siliconflow">硅基流动 SiliconFlow · api.siliconflow.cn/v1</option>
+              <option value="ollama">本地 Ollama · 127.0.0.1:11434/v1（免 Key）</option>
+              <option value="custom">任意自定义厂商 / 中转网关</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="aiProtocol">接口通信协议</label>
+            <select class="select" id="aiProtocol">
+              <option value="openai_compatible">OpenAI Chat Completions 兼容协议</option>
+              <option value="gemini_native">Google Gemini 原生 generateContent 协议</option>
+              <option value="anthropic_native">Anthropic Claude 原生 Messages 协议</option>
+              <option value="custom_http">通用自定义 HTTP JSON 协议</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="aiBaseUrl">API Base URL</label>
+            <input class="input" id="aiBaseUrl" type="url" value="https://api.deepseek.com/v1" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="aiModel">模型名称 / 接入点 ID（Model / Endpoint）</label>
+            <input class="input" id="aiModel" type="text" value="deepseek-chat" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="aiAuthHeader">自定义认证头（留空按协议默认）</label>
+            <input class="input" id="aiAuthHeader" type="text" placeholder="默认 Authorization / x-goog-api-key / x-api-key" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="aiApiKey">API Key（<span id="aiKeyMaskStatus">未配置</span>）</label>
+            <input class="input" id="aiApiKey" type="password" placeholder="sk-... / AIza... / 任意厂商密钥" autocomplete="off" />
+          </div>
+          <div class="action-row">
+            <button class="btn btn-primary btn-sm" id="btnSaveAIKey" type="button">保存配置</button>
+            <button class="btn btn-ghost btn-sm" id="btnTestAIKey" type="button">测试连通</button>
+            <button class="btn btn-danger btn-sm" id="btnClearAIKey" type="button">清除密钥</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Account & RBAC -->
+      <div class="drawer-pane" id="dpane-account">
+        <div id="authStateBox"></div>
+        <div class="divider-line"></div>
+        <div id="adminUserMgmtBox" style="display:none;">
+          <div class="field-label" style="margin-bottom: 8px;">管理员：新增维护账号（RBAC）</div>
+          <div class="form-stack">
+            <input class="input" id="newUsername" type="text" placeholder="新用户名（如 grid_ops）" />
+            <input class="input" id="newDisplayName" type="text" placeholder="显示姓名（如 台区运维专责）" />
+            <input class="input" id="newPassword" type="password" placeholder="初始密码（不少于 6 位）" />
+            <select class="select" id="newRole">
+              <option value="engineer">engineer（工程师：可上传/审计/配 AI）</option>
+              <option value="viewer">viewer（只读审阅员）</option>
+              <option value="admin">admin（系统管理员）</option>
+            </select>
+            <button class="btn btn-primary btn-sm" id="btnCreateUser" type="button">创建账号</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: External API Keys & Audit Logs -->
+      <div class="drawer-pane" id="dpane-api">
+        <div class="sub-card" id="concurrencyBox" style="margin-bottom: 12px;">
+          <div class="subhead-row">
+            <span class="field-label">高并发令牌桶限流与背压状态</span>
+            <span class="badge ok" id="concStatusBadge">离线模式</span>
+          </div>
+          <div class="card-sub tabular" id="concDetailText" style="margin-top: 6px;">启动 Python 后端后实时显示并发槽位、令牌桶限流 429 拦截与 503 背压指标。</div>
+        </div>
+
+        <div class="field-label">外部系统 X-API-Key 接入管理</div>
+        <p class="card-sub" style="margin: 4px 0 10px;">供 TTU 边缘终端、用采前置机或第三方脚本向 <code>/api/v1/ingest/webhook</code> 推送台区断面数据。</p>
+        <div class="action-row" style="margin-bottom: 10px;">
+          <input class="input" id="newApiKeyName" type="text" placeholder="凭证用途名（如 T003-TTU网关）" style="flex:1;" />
+          <button class="btn btn-primary btn-sm" id="btnIssueApiKey" type="button">签发 Key</button>
+        </div>
+        <div id="issuedKeyAlert" style="margin-bottom: 10px;"></div>
+        <div class="dataset-list" id="apiKeyList"></div>
+
+        <div class="divider-line"></div>
+        <div class="subhead-row">
+          <span class="field-label">最近运维审计日志</span>
+          <button class="btn btn-ghost btn-sm" id="btnRefreshLogs" type="button">刷新</button>
+        </div>
+        <div class="log-list" id="auditLogList" style="margin-top: 8px;"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Login & Self-Registration Modal -->
+  <div class="modal" id="loginModal" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle" aria-hidden="true">
+    <div class="modal-card">
+      <div class="drawer-head" style="padding: 0 0 12px; border-bottom: 1px solid var(--border);">
+        <div>
+          <div class="card-title" id="loginModalTitle">本地平台账号登录与注册</div>
+          <div class="card-sub">纯本地 SQLite 存储 · 默认管理员：<code>admin</code> / <code>GridLoss@2026</code></div>
+        </div>
+        <button class="icon-btn" id="btnCloseLogin" type="button" aria-label="关闭登录弹窗">✕</button>
+      </div>
+      <div class="seg-group" id="authModeSeg" style="width:100%; margin-top: 12px;">
+        <button class="seg-btn active" data-authmode="login" type="button" style="flex:1;">账号登录</button>
+        <button class="seg-btn" data-authmode="register" type="button" style="flex:1;">自助注册新账号</button>
+      </div>
+      <form id="loginForm" class="form-stack" style="margin-top: 12px;">
+        <div class="field">
+          <label class="field-label" for="loginUser">用户名</label>
+          <input class="input" id="loginUser" type="text" value="admin" required autocomplete="username" />
+        </div>
+        <div class="field" id="regDisplayWrap" style="display:none;">
+          <label class="field-label" for="regDisplayName">姓名 / 岗位备注</label>
+          <input class="input" id="regDisplayName" type="text" placeholder="例如：台区线损运维工程师" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="loginPass">密码（不少于 6 位）</label>
+          <input class="input" id="loginPass" type="password" value="GridLoss@2026" required autocomplete="current-password" />
+        </div>
+        <div id="loginErrorBox" class="card-sub" style="color: var(--red); min-height: 16px;"></div>
+        <button class="btn btn-primary" id="btnAuthSubmit" type="submit">登录进入本地运维模式</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- Embedded Verified Dataset for Zero-Dependency Offline Execution -->
+  <script id="embedded-data" type="application/json">/*__INJECT_DATA__*/</script>
+  <script>
+/*__INJECT_ENGINE3D__*/
+  </script>
+  <script>
+/*__INJECT_APP__*/
+  </script>
+</body>
+</html>

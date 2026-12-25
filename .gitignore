@@ -1,0 +1,61 @@
+# ==============================================================================
+# 低压台区线损双侧对称计量与边界感知自适应降频技术方案 — .gitignore
+# 说明：排除运行期敏感凭证、本地 SQLite 数据库、超大实测原始缓存及编译杂项；
+#       明确保留项目核心代码与交付资产（.py / .html / .bat / .md / .docx / .png / .json）。
+# ==============================================================================
+
+# --- Python 编译缓存与测试产物 ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# --- Python 虚拟环境 ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- 运行期敏感密钥与环境变量 ---
+.secret_key
+**/.secret_key
+.env
+.env.*
+!.env.example
+
+# --- SQLite 数据库与平台运行期持久化目录 ---
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+02_prototype/runtime_data/
+
+# --- 超大原始实测数据缓存（~110 MB+，按需本地复现，不随仓库提交） ---
+data_cache/
+01_verification/data_cache/
+
+# --- 日志与临时文件 ---
+*.log
+logs/
+*.tmp
+*.bak
+*.swp
+~$*.docx
+~$*.xlsx
+~$*.pptx
+
+# --- 操作系统与编辑器杂项 ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
