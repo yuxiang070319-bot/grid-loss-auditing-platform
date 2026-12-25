@@ -218,6 +218,62 @@ class TestStressAndSecurityV2(unittest.TestCase):
             guard2._heavy_sem.release()
         self.assertEqual(guard2.get_metrics()["inflight_heavy"], 0)
 
+    def test_05_all_format_ingestion_admin_reauth_delete_and_alerts(self):
+        import zipfile
+        # 1) 管理员登录 + 注册一个员工用于测试二次认证删除
+        adm_tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
+        adm_hdr = {"Authorization": f"Bearer {adm_tok}"}
+        reg = self.client.post("/api/v1/auth/register", json={"username": "emp_temp", "password": "EmpPassword99"}).get_json()
+        emp_id = reg["user"]["id"]
+        emp_tok = reg["token"]
+
+        # 无二次密码或错误密码删除员工必须被 403 拒绝
+        self.assertEqual(self.client.delete(f"/api/v1/auth/users/{emp_id}", headers=adm_hdr, json={"admin_password": "wrong"}).status_code, 403)
+        # 正确二次认证密码删除员工成功，且员工会话立即失效
+        r_del = self.client.delete(f"/api/v1/auth/users/{emp_id}", headers=adm_hdr, json={"admin_password": "GridLoss@2026"})
+        self.assertEqual(r_del.status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {emp_tok}"}).status_code, 401)
+
+        # 2) 测试扩大后的全格式本地解析：TSV / TXT(分号) / JSONL / XML / ZIP
+        p96 = [round(1.0 + 0.3 * (i % 6), 3) for i in range(96)]
+        cols = ["户号", "台区", "日期"] + [f"p_{i}" for i in range(96)]
+        row_vals = ["M_CN_01", "T003", "2025-12-01"] + [str(v) for v in p96]
+
+        tsv_bytes = ("\t".join(cols) + "\n" + "\t".join(row_vals) + "\n").encode("utf-8")
+        txt_bytes = (";".join(cols) + "\n" + ";".join(row_vals) + "\n").encode("gb18030")
+        jsonl_bytes = (json.dumps({"meter_id": "M_JL", "area_id": "T007", "date": "2025-12-02", "power_series": p96}) + "\n").encode("utf-8")
+        xml_bytes = (
+            f"<records><record meter_id='M_XML' area_id='T003' date='2025-12-03'>"
+            f"<power_series>{','.join(str(v) for v in p96)}</power_series></record></records>"
+        ).encode("utf-8")
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("batch/a.tsv", tsv_bytes)
+            zf.writestr("batch/b.jsonl", jsonl_bytes)
+        zip_bytes = zip_buf.getvalue()
+
+        for fname, raw in [
+            ("test_meter.tsv", tsv_bytes),
+            ("test_meter.txt", txt_bytes),
+            ("test_meter.jsonl", jsonl_bytes),
+            ("test_meter.xml", xml_bytes),
+            ("test_batch.zip", zip_bytes),
+        ]:
+            r_up = self.client.post(
+                "/api/v1/ingest/upload",
+                headers=adm_hdr,
+                data={"file": (io.BytesIO(raw), fname), "step_min": "60", "delta_pct": "2.0"},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(r_up.status_code, 201, f"{fname} 导入失败: {r_up.get_data(as_text=True)}")
+
+        # 3) 测试实时线损警报汇总接口
+        r_al = self.client.get("/api/v1/audit/alerts")
+        self.assertEqual(r_al.status_code, 200)
+        al_body = r_al.get_json()
+        self.assertGreaterEqual(al_body["summary"]["critical_count"], 3)
+        self.assertGreaterEqual(len(al_body["alerts"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

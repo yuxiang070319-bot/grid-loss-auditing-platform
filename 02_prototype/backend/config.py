@@ -44,7 +44,10 @@ class AppConfig:
         self.SECRET_KEY = _load_or_create_secret(self.RUNTIME_DIR)
         self.SESSION_TTL_HOURS = int(os.environ.get("GRIDLOSS_SESSION_TTL_HOURS", "24"))
         self.MAX_UPLOAD_MB = int(os.environ.get("GRIDLOSS_MAX_UPLOAD_MB", "20"))
-        self.ALLOWED_EXTENSIONS = {".csv", ".xlsx", ".json"}
+        self.ALLOWED_EXTENSIONS = {
+            ".csv", ".tsv", ".txt", ".xlsx", ".xls",
+            ".json", ".jsonl", ".ndjson", ".xml", ".zip",
+        }
 
         # 首次初始化若无管理员账户，从环境变量读取或采用本地演示引导口令（登录后建议立即改密）
         self.BOOTSTRAP_ADMIN_USER = os.environ.get("GRIDLOSS_ADMIN_USER", "admin")

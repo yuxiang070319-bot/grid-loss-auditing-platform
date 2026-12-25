@@ -47,7 +47,14 @@
         <span class="chip-dot"></span>
         <span id="runtimeChipText">离线仿真内核</span>
       </span>
-      <button class="user-pill" id="btnAuthTrigger" type="button" title="账号登录与权限管理">
+      <button class="alert-bell-btn" id="btnAlertBell" type="button" title="查看实时线损警报与标红异常">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+        </svg>
+        <span class="alert-count-badge" id="alertBellCount">3</span>
+      </button>
+      <button class="user-pill" id="btnAuthTrigger" type="button" title="账号登录、注册与权限管理">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
         <span id="userPillName">未登录</span>
       </button>
@@ -97,6 +104,25 @@
           <div class="kpi-delta warn">假异常误报率压降 · 真异常 100% 检出</div>
         </article>
       </div>
+
+      <!-- Real-Time Critical Alarm Banner & Red-Highlighted Watchlist -->
+      <article class="card alert-hub-card" id="alertHubSection" style="margin-top: 14px;">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="pulse-red-dot" aria-hidden="true"></span>
+            <div>
+              <h2 class="card-title" style="color:var(--red);">实时线损警报中心与高风险标红监测</h2>
+              <p class="card-sub">真异常持续窃电/欠计与四维失配高调标红派单 · 跨日移位假异常自动标黄隔离防误报</p>
+            </div>
+          </div>
+          <div class="action-row">
+            <span class="badge err" id="alertCritPill">3 项红警标红</span>
+            <span class="badge warn" id="alertWarnPill">2 项黄警拦截</span>
+            <button class="btn btn-ghost btn-sm" id="btnRefreshAlerts" type="button">刷新警报</button>
+          </div>
+        </div>
+        <div class="alert-list-grid" id="overviewAlertList"></div>
+      </article>
 
       <!-- Interactive End-Edge-Cloud Architecture Flow -->
       <article class="card" style="margin-top: 14px;">
@@ -421,21 +447,21 @@
         <article class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">安全文件上传与 SDK 自动校验入库</h2>
-              <p class="card-sub">自动执行 NaN 门控拒绝插补、96/97/113 点适配与 Mode A/B 批量核算</p>
+              <h2 class="card-title">全格式本地安全文件上传与自动清洗入库</h2>
+              <p class="card-sub">纯本机内存解析零上云 · 自动探测分隔符、兼容表头别名与 NaN 门控拒绝插补</p>
             </div>
-            <span class="badge info">CSV / XLSX / JSON</span>
+            <span class="badge info">全格式本地兼容</span>
           </div>
 
           <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="点击或拖拽上传台区功率数据文件">
-            <input type="file" id="fileInput" accept=".csv,.xlsx,.json" hidden />
+            <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.jsonl,.ndjson,.xml,.zip" hidden />
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="17 8 12 3 7 8"/>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
-            <div class="dropzone-title">拖拽文件到此处，或点击选择本地数据文件</div>
-            <div class="dropzone-hint">支持 UTF-8 CSV / Excel XLSX / JSON（单文件 ≤ 20 MB，含 p_0..p_95 或 p_net_ext 列）</div>
+            <div class="dropzone-title">拖拽任意格式台区数据到此处，或点击选择本地文件</div>
+            <div class="dropzone-hint">支持 CSV / TSV / TXT / Excel (.xlsx/.xls) / JSON / JSONL / XML / ZIP 批量压缩包（≤ 20 MB，纯本地闭环处理）</div>
           </div>
 
           <div class="upload-opts">
@@ -600,12 +626,12 @@
             </select>
           </div>
           <div class="field">
-            <label class="field-label" for="aiProtocol">接口通信协议</label>
+            <label class="field-label" for="aiProtocol">通用接口通信协议</label>
             <select class="select" id="aiProtocol">
-              <option value="openai_compatible">OpenAI Chat Completions 兼容协议</option>
+              <option value="openai_compatible">通用大模型标准协议（DeepSeek / 豆包 / 通义千问 / 智谱 / Kimi / OpenAI / Ollama 通用）</option>
               <option value="gemini_native">Google Gemini 原生 generateContent 协议</option>
               <option value="anthropic_native">Anthropic Claude 原生 Messages 协议</option>
-              <option value="custom_http">通用自定义 HTTP JSON 协议</option>
+              <option value="custom_http">任意自定义 HTTP JSON 协议</option>
             </select>
           </div>
           <div class="field">
@@ -637,15 +663,26 @@
         <div id="authStateBox"></div>
         <div class="divider-line"></div>
         <div id="adminUserMgmtBox" style="display:none;">
-          <div class="field-label" style="margin-bottom: 8px;">管理员：新增维护账号（RBAC）</div>
+          <div class="subhead-row" style="margin-bottom: 8px;">
+            <span class="field-label">公司组织员工权限管理（需管理员二次认证）</span>
+            <button class="btn btn-ghost btn-sm" id="btnRefreshUsers" type="button">刷新列表</button>
+          </div>
+          <div class="field" style="margin-bottom: 10px;">
+            <label class="field-label" for="adminReauthPass">管理员二次身份认证密码（修改/删除权限必填）</label>
+            <input class="input" id="adminReauthPass" type="password" placeholder="输入当前管理员密码以授权敏感变更" autocomplete="current-password" />
+          </div>
+          <div class="dataset-list" id="orgUserList" style="margin-bottom: 12px;"></div>
+
+          <div class="divider-line"></div>
+          <div class="field-label" style="margin-bottom: 8px;">管理员：直接新增公司成员账号</div>
           <div class="form-stack">
             <input class="input" id="newUsername" type="text" placeholder="新用户名（如 grid_ops）" />
             <input class="input" id="newDisplayName" type="text" placeholder="显示姓名（如 台区运维专责）" />
             <input class="input" id="newPassword" type="password" placeholder="初始密码（不少于 6 位）" />
             <select class="select" id="newRole">
-              <option value="engineer">engineer（工程师：可上传/审计/配 AI）</option>
-              <option value="viewer">viewer（只读审阅员）</option>
-              <option value="admin">admin（系统管理员）</option>
+              <option value="engineer">员工工程师（可上传/审计/配本地AI）</option>
+              <option value="viewer">只读员工（仅可查看看板与报表）</option>
+              <option value="admin">公司管理员（最高权限）</option>
             </select>
             <button class="btn btn-primary btn-sm" id="btnCreateUser" type="button">创建账号</button>
           </div>

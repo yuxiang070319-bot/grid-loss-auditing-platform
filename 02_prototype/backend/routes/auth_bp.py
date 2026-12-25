@@ -152,10 +152,19 @@ def create_user():
     return jsonify({"ok": True, "user": u}), 201
 
 
+def _verify_admin_reauth(db: Database, admin_user_id: int, raw_password: str) -> bool:
+    from werkzeug.security import check_password_hash
+    if not raw_password:
+        return False
+    with db.connect(readonly=True) as conn:
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ? AND is_active = 1", (admin_user_id,)).fetchone()
+    return bool(row and check_password_hash(row["password_hash"], raw_password))
+
+
 @auth_bp.route("/users/<int:user_id>/role", methods=["PATCH"])
 @require_auth(roles=("admin",))
 def update_user_role(user_id: int):
-    """组织权限分配接口：仅管理员可给公司员工分配/变更角色（admin/engineer/viewer）或启停账号。"""
+    """组织权限分配接口：仅管理员可给公司员工分配/变更角色（admin/engineer/viewer）或启停账号，支持二次密码认证。"""
     body = _json_dict()
     new_role = body.get("role")
     is_active = body.get("is_active")
@@ -163,6 +172,11 @@ def update_user_role(user_id: int):
         return jsonify({"ok": False, "error": "角色仅允许 admin / engineer / viewer"}), 400
 
     db: Database = current_app.extensions["db"]
+    if body.get("require_reauth") or ("admin_password" in body):
+        if not _verify_admin_reauth(db, g.current_user["id"], str(body.get("admin_password") or "")):
+            db.log_audit(g.actor, "ADMIN_REAUTH_FAIL", target=f"user:{user_id}", status="DENIED")
+            return jsonify({"ok": False, "error": "管理员二次身份认证失败：请输入正确的管理员密码"}), 403
+
     with db.connect() as conn:
         target = conn.execute("SELECT id, username, role, is_active FROM users WHERE id = ?", (user_id,)).fetchone()
         if not target:
@@ -184,6 +198,33 @@ def update_user_role(user_id: int):
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     db.log_audit(g.actor, "USER_ROLE_UPDATE", target=target["username"], detail={"role": final_role, "is_active": bool(final_active)})
     return jsonify({"ok": True, "user": {"id": user_id, "username": target["username"], "role": final_role, "is_active": bool(final_active)}})
+
+
+@auth_bp.route("/users/<int:user_id>", methods=["DELETE"])
+@require_auth(roles=("admin",))
+def delete_user(user_id: int):
+    """管理员删除员工账号接口：强制二次身份密码认证，禁止删除自己或最后一名管理员，同步清会话。"""
+    body = _json_dict()
+    db: Database = current_app.extensions["db"]
+    if not _verify_admin_reauth(db, g.current_user["id"], str(body.get("admin_password") or "")):
+        db.log_audit(g.actor, "ADMIN_REAUTH_FAIL", target=f"delete_user:{user_id}", status="DENIED")
+        return jsonify({"ok": False, "error": "删除员工需要通过管理员二次身份认证：密码缺失或错误"}), 403
+
+    if user_id == g.current_user["id"]:
+        return jsonify({"ok": False, "error": "禁止删除当前正在登录的管理员本人账号"}), 400
+
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, username, role FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            return jsonify({"ok": False, "error": "目标员工账号不存在"}), 404
+        if target["role"] == "admin":
+            cnt = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND is_active = 1").fetchone()["c"]
+            if cnt <= 1:
+                return jsonify({"ok": False, "error": "系统至少需保留一名有效管理员，禁止删除最后一名管理员"}), 400
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    db.log_audit(g.actor, "USER_DELETE", target=target["username"], detail={"deleted_id": user_id, "prev_role": target["role"]})
+    return jsonify({"ok": True, "deleted_id": user_id, "username": target["username"]})
 
 
 @auth_bp.route("/api-keys", methods=["GET"])

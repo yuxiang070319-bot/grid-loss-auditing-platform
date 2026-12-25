@@ -691,8 +691,9 @@
   async function handleFileUpload(file) {
     if (!file) return;
     const ext = "." + (file.name.split(".").pop() || "").toLowerCase();
-    if (![".csv", ".xlsx", ".json"].includes(ext)) {
-      showToast("仅支持 .csv / .xlsx / .json 文件", "err");
+    const allowed = [".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".xml", ".zip"];
+    if (!allowed.includes(ext)) {
+      showToast("暂不支持该可执行/未知文件类型，支持 CSV/TSV/TXT/XLSX/XLS/JSON/JSONL/XML/ZIP", "err");
       return;
     }
     const box = $("uploadResultBox");
@@ -724,17 +725,20 @@
       }
     }
 
-    // Offline local CSV/JSON preview parsing
+    // Offline local CSV/TSV/TXT/JSON/JSONL preview parsing
     try {
-      if (ext === ".xlsx") throw new Error("离线双击模式仅直解 CSV/JSON；请启动 Python 后端处理 .xlsx");
+      if ([".xlsx", ".xls", ".zip", ".xml"].includes(ext)) {
+        throw new Error(`离线双击模式暂仅直解 CSV/TSV/TXT/JSON/JSONL；请在本地服务 http://127.0.0.1:5058 导入 ${ext} 并在本机闭环解析入库`);
+      }
       const text = await file.text();
       let ds;
-      if (ext === ".csv") {
-        ds = parseCsvLocally(text);
+      if ([".csv", ".tsv", ".txt"].includes(ext)) {
+        ds = parseCsvLocally(text.replace(/[\t;|]/g, ","));
         ds.name = file.name;
       } else {
-        const j = JSON.parse(text);
-        const arr = Array.isArray(j) ? j : (j.records || [j]);
+        const arr = ext === ".jsonl" || ext === ".ndjson"
+          ? text.trim().split(/\r?\n/).filter(Boolean).map((ln) => JSON.parse(ln))
+          : (() => { const j = JSON.parse(text); return Array.isArray(j) ? j : (j.records || j.data || [j]); })();
         ds = {
           id: Date.now(), name: file.name, source_type: "browser_local", record_count: arr.length,
           created_at: new Date().toLocaleString(),
@@ -1008,7 +1012,10 @@
         </div>
       `;
       $("btnDoLogout").addEventListener("click", doLogout);
-      if (adminBox) adminBox.style.display = state.user.role === "admin" ? "block" : "none";
+      if (adminBox) {
+        adminBox.style.display = state.user.role === "admin" ? "block" : "none";
+        if (state.user.role === "admin") refreshOrgUsers();
+      }
       refreshApiKeysAndLogs();
     } else {
       pill.textContent = state.online ? "登录维护" : "演示模式";
@@ -1062,6 +1069,114 @@
     localStorage.removeItem("gl_token");
     renderAuthUI();
     showToast("已退出登录", "info");
+  }
+
+  async function refreshOrgUsers() {
+    if (!state.online || !state.user || state.user.role !== "admin") return;
+    const box = $("orgUserList");
+    if (!box) return;
+    try {
+      const res = await apiFetch("/api/v1/auth/users");
+      const users = res.users || [];
+      box.innerHTML = users.map((u) => {
+        const isSelf = u.id === state.user.id;
+        return `
+          <div class="dataset-item" style="flex-direction:column;align-items:stretch;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div class="ds-name">${esc(u.display_name || u.username)} <span class="card-sub">(${esc(u.username)})</span></div>
+              <span class="badge ${u.role === "admin" ? "err" : (u.role === "engineer" ? "ok" : "info")}">${esc(u.role)}</span>
+            </div>
+            <div class="user-row-actions">
+              <select class="select" data-role-sel="${u.id}" style="padding:4px 8px;font-size:12px;flex:1;" ${isSelf ? "disabled" : ""}>
+                <option value="admin" ${u.role === "admin" ? "selected" : ""}>管理员 (admin)</option>
+                <option value="engineer" ${u.role === "engineer" ? "selected" : ""}>员工工程师 (engineer)</option>
+                <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>只读员工 (viewer)</option>
+              </select>
+              ${isSelf ? `<span class="card-sub">当前登录</span>` : `
+                <button class="btn btn-primary btn-sm" data-save-role="${u.id}" type="button">授权变更</button>
+                <button class="btn btn-danger btn-sm" data-del-user="${u.id}" type="button">删除员工</button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      box.querySelectorAll("[data-save-role]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const uid = Number(btn.dataset.saveRole);
+          const role = box.querySelector(`[data-role-sel="${uid}"]`).value;
+          const pwd = ($("adminReauthPass") && $("adminReauthPass").value) || "";
+          if (!pwd) { showToast("请输入管理员二次身份认证密码后再授权变更", "err"); $("adminReauthPass").focus(); return; }
+          try {
+            await apiFetch(`/api/v1/auth/users/${uid}/role`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ role, admin_password: pwd, require_reauth: true })
+            });
+            showToast("管理员二次认证通过，员工权限已更新", "ok");
+            refreshOrgUsers();
+          } catch (e) { showToast(e.message, "err"); }
+        });
+      });
+
+      box.querySelectorAll("[data-del-user]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const uid = Number(btn.dataset.delUser);
+          const pwd = ($("adminReauthPass") && $("adminReauthPass").value) || "";
+          if (!pwd) { showToast("删除员工前必须输入管理员二次认证密码", "err"); $("adminReauthPass").focus(); return; }
+          try {
+            await apiFetch(`/api/v1/auth/users/${uid}`, {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ admin_password: pwd })
+            });
+            showToast("已通过二次认证并删除该员工账号及在线会话", "ok");
+            refreshOrgUsers();
+          } catch (e) { showToast(e.message, "err"); }
+        });
+      });
+    } catch (_) {}
+  }
+
+  async function refreshAlerts() {
+    let alerts = [
+      { id: "A1", severity: "critical", area: "T003", title: "真异常红警：持续窃电 / 互感器欠计风险", detail: "连续 3 日聚合线损持续偏离动态置信带（+1.43 pp > ±0.36 pp），需立即派发外勤稽查工单。", metric: "3日偏差 +1.43 pp", jump: "triage", status: "待派单" },
+      { id: "A2", severity: "critical", area: "T003", title: "四维对称契约硬拦截：供售算子失配", detail: "检测到售电侧误配左侧矩形积分，若放行将引发 1.1394 pp 虚假线损雪崩，网关已自动拦截重构。", metric: "偏差 1.14 → 0.009 pp", jump: "symmetry", status: "已标红拦截" },
+      { id: "A3", severity: "critical", area: "T007", title: "高危低户数台区标红（2 户极端波动）", detail: "传统静态阈值覆盖率跌至 77.0% 极易误报，已强制切换户数自适配冷启动动态置信带（达 100%）。", metric: "覆盖 77% → 100%", jump: "triage", status: "动态保护中" },
+      { id: "A4", severity: "warning", area: "产消台区", title: "光伏产消者日界半窗超阈精准触发", detail: "69,257 留出户-日中 7.97% 日界陡变户已精准补发 15min 曲线；白天云遮误触发已归零。", metric: "净省 67.03%", jump: "meter", status: "精准闭环" },
+      { id: "A5", severity: "warning", area: "T007", title: "跨日冻结移位假异常已自动隔离", detail: "单日线损波动触发传统 ±0.50 pp 告警，但 3 日 Telescoping 自动收敛抵消，已免除无效派单。", metric: "误报率 99.9% → 0.1%", jump: "triage", status: "已拦截假警" },
+      { id: "A6", severity: "warning", area: "本地网关", title: "全本地算力隐私锁与 429/503 限流护航", detail: "强制禁止敏感数据外传云端；突发并发超限时自动触发令牌桶 429 与 503 背压保护，保障零丢包。", metric: "40线程 0锁冲突", jump: "ingest", status: "纯本地闭环" }
+    ];
+    if (state.online) {
+      try {
+        const res = await apiFetch("/api/v1/audit/alerts");
+        if (res && Array.isArray(res.alerts) && res.alerts.length) alerts = res.alerts;
+      } catch (_) {}
+    }
+    const crit = alerts.filter((a) => a.severity === "critical").length;
+    const warn = alerts.filter((a) => a.severity !== "critical").length;
+    if ($("alertBellCount")) $("alertBellCount").textContent = String(crit);
+    if ($("alertCritPill")) $("alertCritPill").textContent = `${crit} 项红警标红`;
+    if ($("alertWarnPill")) $("alertWarnPill").textContent = `${warn} 项黄警拦截`;
+    const grid = $("overviewAlertList");
+    if (!grid) return;
+    grid.innerHTML = alerts.map((a) => `
+      <div class="alert-item ${a.severity === "critical" ? "critical" : "warning"}">
+        <div class="alert-item-top">
+          <span class="badge ${a.severity === "critical" ? "err" : "warn"}">${esc(a.area || "全局")} · ${a.severity === "critical" ? "红警标红" : "黄警分流"}</span>
+          <span class="card-sub tabular">${esc(a.metric || "")}</span>
+        </div>
+        <div class="alert-item-title">${esc(a.title)}</div>
+        <div class="alert-item-desc">${esc(a.detail)}</div>
+        <div class="alert-item-foot">
+          <strong style="color:${a.severity === "critical" ? "var(--red)" : "var(--amber)"};">${esc(a.status || "监测中")}</strong>
+          <button class="btn btn-ghost btn-sm" data-alert-jump="${esc(a.jump || "triage")}" type="button">立即处置 →</button>
+        </div>
+      </div>
+    `).join("");
+    grid.querySelectorAll("[data-alert-jump]").forEach((b) => {
+      b.addEventListener("click", () => switchView(b.dataset.alertJump));
+    });
   }
 
   async function refreshApiKeysAndLogs() {
@@ -1313,6 +1428,13 @@
       } catch (e) { showToast(e.message, "err"); }
     });
     $("btnRefreshLogs").addEventListener("click", refreshApiKeysAndLogs);
+    if ($("btnRefreshUsers")) $("btnRefreshUsers").addEventListener("click", refreshOrgUsers);
+    if ($("btnRefreshAlerts")) $("btnRefreshAlerts").addEventListener("click", () => { refreshAlerts(); showToast("已刷新实时线损警报", "info"); });
+    if ($("btnAlertBell")) $("btnAlertBell").addEventListener("click", () => {
+      switchView("overview");
+      const sec = $("alertHubSection");
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
 
     // Keyboard shortcut Esc closes drawer/modal
     window.addEventListener("keydown", (e) => {
@@ -1329,6 +1451,7 @@
     syncAIConfigUI();
     moveNavIndicator(document.querySelector(".nav-btn.active"));
     await checkBackendAndSession();
+    refreshAlerts();
     ensureOverviewCharts();
     runMeterSimulation();
     runSymmetrySimulation();

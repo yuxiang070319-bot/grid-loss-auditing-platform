@@ -13,6 +13,8 @@ import io
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 import numpy as np
@@ -60,10 +62,10 @@ def _pad_96_or_97_to_113(arr: np.ndarray) -> np.ndarray:
 def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     records = []
     for idx, row in enumerate(rows):
-        area_id = str(row.get("area_id") or row.get("area") or "CUSTOM_AREA").strip()
-        meter_id = str(row.get("meter_id") or row.get("user_id") or row.get("user") or f"M{idx+1:04d}").strip()
-        date_str = str(row.get("date") or utc_now_iso()[:10]).strip()
-        user_type = str(row.get("user_type") or row.get("label") or "普通用户").strip()
+        area_id = str(row.get("area_id") or row.get("area") or row.get("台区") or row.get("台区编号") or "CUSTOM_AREA").strip()
+        meter_id = str(row.get("meter_id") or row.get("user_id") or row.get("user") or row.get("户号") or row.get("表号") or f"M{idx+1:04d}").strip()
+        date_str = str(row.get("date") or row.get("日期") or utc_now_iso()[:10]).strip()
+        user_type = str(row.get("user_type") or row.get("label") or row.get("用户类型") or "普通用户").strip()
         if user_type in ("1", "prosumer", "光伏产消者"):
             user_type = "光伏产消者"
         elif user_type in ("0", "ordinary", "普通用户", "普通居民用户"):
@@ -110,6 +112,30 @@ def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return records
 
 
+def _decode_text_auto(raw_bytes: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "gbk"):
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("utf-8", errors="replace")
+
+
+def _parse_delimited_text(text: str) -> List[Dict[str, Any]]:
+    sample = "\n".join(text.splitlines()[:5])
+    delimiter = ","
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",\t;| ")
+        delimiter = dialect.delimiter
+    except Exception:
+        for cand in ("\t", ";", "|", ","):
+            if cand in sample:
+                delimiter = cand
+                break
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    return [r for r in reader if any(v and str(v).strip() for v in r.values())]
+
+
 def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> Tuple[str, List[Dict[str, Any]]]:
     safe_name = os.path.basename(filename or "")
     ext = Path(safe_name).suffix.lower()
@@ -117,14 +143,22 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
         raise ValueError(f"不支持的文件格式 '{ext}'，仅允许 {sorted(allowed_exts)}")
 
     if ext == ".json":
-        obj = json.loads(raw_bytes.decode("utf-8-sig"))
-        rows = obj["records"] if isinstance(obj, dict) and "records" in obj else (obj if isinstance(obj, list) else [obj])
+        obj = json.loads(_decode_text_auto(raw_bytes))
+        if isinstance(obj, dict):
+            rows = obj.get("records") or obj.get("data") or obj.get("items") or [obj]
+        elif isinstance(obj, list):
+            rows = obj
+        else:
+            raise ValueError("JSON 结构无法识别，请提供对象或记录数组")
         return ext, _parse_rows_to_records(rows)
 
-    if ext == ".csv":
-        text = raw_bytes.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(text))
-        rows = [r for r in reader if any(v and str(v).strip() for v in r.values())]
+    if ext in (".jsonl", ".ndjson"):
+        text = _decode_text_auto(raw_bytes)
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        return ext, _parse_rows_to_records(rows)
+
+    if ext in (".csv", ".tsv", ".txt"):
+        rows = _parse_delimited_text(_decode_text_auto(raw_bytes))
         return ext, _parse_rows_to_records(rows)
 
     if ext == ".xlsx":
@@ -139,6 +173,60 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
             rows.append({header[i]: vals[i] for i in range(min(len(header), len(vals))) if header[i]})
         wb.close()
         return ext, _parse_rows_to_records(rows)
+
+    if ext == ".xls":
+        # 兼容部分旧版电力营销系统导出的伪装 .xls（实际为 TSV/CSV 文本）
+        try:
+            text = _decode_text_auto(raw_bytes)
+            if "p_0" in text.lower() or "p_net_ext" in text.lower():
+                rows = _parse_delimited_text(text)
+                if rows:
+                    return ext, _parse_rows_to_records(rows)
+        except Exception:
+            pass
+        raise ValueError("检测到二进制旧版 .xls 文件，请在本地 Excel/WPS 另存为 .xlsx 或 .csv 后直接导入")
+
+    if ext == ".xml":
+        text = _decode_text_auto(raw_bytes)
+        if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+            raise ValueError("出于本地安全防护，拒绝含外部实体声明的 XML 文件")
+        root = ET.fromstring(text)
+        rows = []
+        nodes = root.findall(".//record") or root.findall(".//meter") or root.findall(".//row") or list(root)
+        for node in nodes:
+            row: Dict[str, Any] = dict(node.attrib)
+            for child in node:
+                tag = child.tag.split("}")[-1]
+                val = (child.text or "").strip()
+                if tag in ("p_net_ext", "power_series") and ("," in val or "[" in val):
+                    row[tag] = json.loads(val) if val.startswith("[") else [float(x) for x in val.split(",") if x.strip()]
+                else:
+                    row[tag] = val
+            if row:
+                rows.append(row)
+        return ext, _parse_rows_to_records(rows)
+
+    if ext == ".zip":
+        inner_allowed = allowed_exts - {".zip"}
+        merged: List[Dict[str, Any]] = []
+        total_uncompressed = 0
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                norm = info.filename.replace("\\", "/")
+                if norm.startswith("/") or ".." in norm.split("/") or "__MACOSX" in norm:
+                    continue
+                if Path(norm).suffix.lower() not in inner_allowed:
+                    continue
+                total_uncompressed += info.file_size
+                if total_uncompressed > 50 * 1024 * 1024:
+                    raise ValueError("压缩包解压总量超限（最大允许 50 MB）")
+                _, sub_recs = parse_uploaded_bytes(os.path.basename(norm), zf.read(info), inner_allowed)
+                merged.extend(sub_recs)
+        if not merged:
+            raise ValueError("ZIP 压缩包内未找到受支持的台区数据文件")
+        return ext, merged
 
     raise ValueError(f"未实现解析器: {ext}")
 
