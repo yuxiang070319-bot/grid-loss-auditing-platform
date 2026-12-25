@@ -111,6 +111,7 @@ def build():
     out_targets = [
         PROTO_DIR / "app" / "templates" / "index.html",
         PROTO_DIR / "app" / "standalone_preview.html",
+        SRC_ROOT / "docs" / "index.html",
     ]
     if DESK_ROOT.exists():
         out_targets.append(DESK_ROOT / "台区线损审计平台_双击即开.html")

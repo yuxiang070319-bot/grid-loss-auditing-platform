@@ -15,10 +15,10 @@
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* Standard Clean Sans-Serif Typography (Clear & Crisp on Windows/macOS/Mobile) */
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC",
+    "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: Consolas, "Cascadia Mono", "SF Mono", "Courier New", monospace;
 
   /* Geometry */
   --radius-sm: 8px;
@@ -236,9 +236,9 @@ html {
 body {
   min-height: 100vh;
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.55;
-  letter-spacing: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
   color: var(--ink);
   background-color: var(--bg-base);
   transition: background-color 260ms var(--ease-out), color 220ms var(--ease-out);

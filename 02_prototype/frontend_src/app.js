@@ -774,16 +774,40 @@
     }
     list.innerHTML = state.datasets.map((ds) => {
       const sm = ds.summary || {};
+      const trig = Number(sm.mode_a_trigger_rate_pct ?? 0);
+      const riskCls = trig > 25 ? "err" : (trig > 10 ? "warn" : "ok");
       return `
         <div class="dataset-item">
           <div>
-            <div class="ds-name">${esc(ds.name)} <span class="badge info">${esc(ds.source_type || "file")}</span></div>
-            <div class="card-sub tabular">${ds.record_count} 条 · Mode A 净省 ${sm.mode_a_net_saving_pct ?? "-"}% · ${esc(ds.created_at || "")}</div>
+            <div class="ds-name">${esc(ds.name)} <span class="badge info">${esc(ds.source_type || "file")}</span> <span class="badge ${riskCls}">触发 ${trig}%</span></div>
+            <div class="card-sub tabular">${ds.record_count} 条 · 参考电量 ${sm.total_ref_kwh ?? "-"} kWh · Mode A 净省 ${sm.mode_a_net_saving_pct ?? "-"}% · Mode B 误差 ${sm.mode_b_max_err_pct ?? 0}%</div>
           </div>
-          <button class="btn btn-ghost btn-sm" data-del-ds="${ds.id}" type="button">删除</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-primary btn-sm" data-analyze-ds="${ds.id}" type="button">分析此数据</button>
+            <button class="btn btn-ghost btn-sm" data-del-ds="${ds.id}" type="button">删除</button>
+          </div>
         </div>
       `;
     }).join("");
+    list.querySelectorAll("[data-analyze-ds]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.dataset.analyzeDs);
+        const ds = state.datasets.find((x) => x.id === id);
+        if (!ds) return;
+        const sm = ds.summary || {};
+        $("uploadResultBox").innerHTML = `
+          <div class="verdict-banner ${(sm.mode_a_trigger_rate_pct || 0) > 25 ? "danger" : "safe"}">
+            <strong>【数据集深度审计 · ${esc(ds.name)}】</strong><br>
+            样本量：${ds.record_count} 户-日 · 步长 ${sm.step_min || 60} min · 门限 δ=${sm.delta_pct || 2.0}%<br>
+            参考总受电量：${sm.total_ref_kwh ?? "-"} kWh · Mode A 触发补发率：${sm.mode_a_trigger_rate_pct ?? 0}% · Mode A 净省率：${sm.mode_a_net_saving_pct ?? "-"}% · Mode B 最大误差：${sm.mode_b_max_err_pct ?? 0}%
+          </div>
+        `;
+        if ($("aiContextScope")) $("aiContextScope").value = "latest_dataset";
+        if ($("aiQuestion")) $("aiQuestion").value = `请针对刚选中的实测上传数据集「${ds.name}」（共 ${ds.record_count} 条，参考电量 ${sm.total_ref_kwh ?? 0} kWh，Mode A 净省 ${sm.mode_a_net_saving_pct ?? 0}%）给出异常标红排查与降频策略配置建议。`;
+        runAIAnalysis();
+        showToast(`已选中「${ds.name}」并启动本地深度分析`, "ok");
+      });
+    });
     list.querySelectorAll("[data-del-ds]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = Number(btn.dataset.delDs);

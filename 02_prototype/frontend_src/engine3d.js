@@ -9,6 +9,8 @@
 (function (global) {
   "use strict";
 
+  const FONT_STD = '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", Arial, sans-serif';
+
   function cssVar(name, fallback) {
     const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     return v || fallback;
@@ -205,9 +207,9 @@
       const nx = xCats.length, ny = yCats.length;
       const palette = [th.accent, th.green, th.amber];
 
-      const scale = Math.min(w, h) * 0.132;
+      const scale = Math.min(w, h) * (w < 460 ? 0.112 : 0.130);
       const cx = w * 0.50;
-      const cy = h * 0.63;
+      const cy = h * 0.64;
       const P = (x, y, z) => project3D(x, y, z, st.yaw, st.pitch, scale, cx, cy);
 
       const xSpan = (nx - 1) * 0.55;
@@ -522,19 +524,29 @@
         ctx.fillText(`${a.s.value.toFixed(2)}%`, lx, ly + 4);
       }
 
-      // Bottom clean legend
-      let ly = h - 22;
-      const totalLegendW = slices.reduce((acc, s) => acc + ctx.measureText(s.name).width + 64, 0);
-      let lx = Math.max(12, (w - totalLegendW) * 0.5);
+      // Bottom clean legend (auto-wrap for narrow mobile/split screens)
+      ctx.font = `11px ${FONT_STD}`;
+      const rows = [];
+      let curRow = [], curW = 0;
       slices.forEach((s) => {
-        ctx.fillStyle = s.color;
-        ctx.beginPath(); ctx.arc(lx + 5, ly - 3, 4.5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = th.ink2;
-        ctx.font = "11.5px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.textAlign = "left";
         const label = `${s.name} (${s.value}%)`;
-        ctx.fillText(label, lx + 14, ly + 1);
-        lx += ctx.measureText(label).width + 26;
+        const iw = ctx.measureText(label).width + 26;
+        if (curRow.length && curW + iw > w - 20) { rows.push({ items: curRow, width: curW }); curRow = []; curW = 0; }
+        curRow.push({ s, label, iw });
+        curW += iw;
+      });
+      if (curRow.length) rows.push({ items: curRow, width: curW });
+      rows.forEach((row, rIdx) => {
+        const ly = h - 12 - (rows.length - 1 - rIdx) * 18;
+        let lx = Math.max(12, (w - row.width) * 0.5);
+        row.items.forEach(({ s, label, iw }) => {
+          ctx.fillStyle = s.color;
+          ctx.beginPath(); ctx.arc(lx + 5, ly - 3.5, 4.2, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = th.ink2;
+          ctx.textAlign = "left";
+          ctx.fillText(label, lx + 13, ly);
+          lx += iw;
+        });
       });
 
       if (opts.onHover) {
@@ -625,9 +637,9 @@
       grid.forEach((row) => row.forEach((v) => { if (v > maxVal) maxVal = v; }));
       maxVal = Math.max(maxVal, 1);
 
-      const scale = Math.min(w, h) * 0.145;
+      const scale = Math.min(w, h) * (w < 460 ? 0.122 : 0.140);
       const cx = w * 0.50;
-      const cy = h * 0.62;
+      const cy = h * 0.64;
       const P = (x, y, z) => project3D(x, y, z, st.yaw, st.pitch, scale, cx, cy);
       const zScale = 2.35 / maxVal * (1 - Math.pow(1 - st.prog, 3));
 
@@ -640,6 +652,32 @@
       ctx.fill();
       ctx.strokeStyle = th.grid;
       ctx.stroke();
+
+      // Z-Axis vertical height scale (0% / 4% / 8% / 12% / 16%) with back reference planes
+      const zTicks = [0, 4, 8, 12, 16];
+      const zAxisBase = P(-2.2, -2.0, 0);
+      const zAxisTop = P(-2.2, -2.0, 16.5 * zScale);
+      ctx.beginPath();
+      ctx.moveTo(zAxisBase.sx, zAxisBase.sy);
+      ctx.lineTo(zAxisTop.sx, zAxisTop.sy);
+      ctx.strokeStyle = th.ink3;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      zTicks.forEach((zv) => {
+        const zp = P(-2.2, -2.0, zv * zScale);
+        const zpX = P(2.2, -2.0, zv * zScale);
+        const zpY = P(-2.2, 2.0, zv * zScale);
+        ctx.beginPath();
+        ctx.moveTo(zp.sx, zp.sy); ctx.lineTo(zpX.sx, zpX.sy);
+        ctx.moveTo(zp.sx, zp.sy); ctx.lineTo(zpY.sx, zpY.sy);
+        ctx.strokeStyle = th.grid;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.fillStyle = th.ink2;
+        ctx.font = `10.5px ${FONT_STD}`;
+        ctx.textAlign = "right";
+        ctx.fillText(`${zv}%`, zp.sx - 6, zp.sy + 3.5);
+      });
 
       // Subdivide mesh to 14 x 11 smooth surface quads
       const N = 14, M = 11;
@@ -684,8 +722,34 @@
         ctx.stroke();
       }
 
-      // Axis captions pushed slightly outward so they never overlap the 3D surface peaks
-      ctx.font = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+      // Peak height flag pin at global maximum (e.g., 16.10% at 240min · 产消剧烈)
+      const peakP = P(2.0, 1.8, maxVal * zScale);
+      const flagTop = P(2.0, 1.8, (maxVal + 2.6) * zScale);
+      ctx.beginPath();
+      ctx.moveTo(peakP.sx, peakP.sy);
+      ctx.lineTo(flagTop.sx, flagTop.sy);
+      ctx.strokeStyle = th.red;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(peakP.sx, peakP.sy, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = th.red;
+      ctx.fill();
+      const peakLabel = `峰值 ${maxVal.toFixed(2)}%`;
+      ctx.font = `600 11px ${FONT_STD}`;
+      const plW = ctx.measureText(peakLabel).width + 14;
+      const plX = Math.min(w - plW - 8, Math.max(8, flagTop.sx - plW * 0.5));
+      const plY = Math.max(26, flagTop.sy - 20);
+      ctx.fillStyle = th.red;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(plX, plY, plW, 20, 6) : ctx.fillRect(plX, plY, plW, 20);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "center";
+      ctx.fillText(peakLabel, plX + plW * 0.5, plY + 13.5);
+
+      // Axis captions pushed outward so they never overlap the 3D surface peaks
+      ctx.font = `10.5px ${FONT_STD}`;
       ctx.fillStyle = th.ink2;
       ctx.textAlign = "center";
       xInts.forEach((iv, k) => {
@@ -698,7 +762,7 @@
         if (!yGrps[idx]) return;
         const vy = -1.8 + (idx / (yGrps.length - 1)) * 3.6;
         const p = P(2.55, vy, 0);
-        ctx.fillText(yGrps[idx], p.sx + 4, p.sy + 3);
+        ctx.fillText(yGrps[idx], Math.min(w - 58, p.sx + 4), p.sy + 3);
       });
 
       // Colorbar legend top-right
