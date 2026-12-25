@@ -1508,10 +1508,27 @@
       });
     }
     $("btnReset3DAll").addEventListener("click", () => {
-      ["bar3d", "surface3d"].forEach((k) => {
-        if (state.charts[k] && state.charts[k].resetView) state.charts[k].resetView();
+      ["bar3d", "surface3d", "pareto", "radar"].forEach((k) => {
+        if (state.charts[k] && state.charts[k].resetView) {
+          const pct = state.charts[k].resetView();
+          const lbl = $("zoomVal-" + k);
+          if (lbl && typeof pct === "number") lbl.textContent = pct + "%";
+        }
       });
-      showToast("已复位全部 3D 图表视角", "info");
+      showToast("已复位全部 3D 与效能图表视角及缩放比例", "info");
+    });
+    document.querySelectorAll("[data-zoom-target]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.zoomTarget;
+        const dir = Number(btn.dataset.zoomDir || 0);
+        const ctrl = state.charts[key];
+        if (!ctrl) return;
+        const pct = dir === 0
+          ? (ctrl.resetView ? ctrl.resetView() : 100)
+          : (ctrl.zoom ? ctrl.zoom(dir) : 100);
+        const lbl = $("zoomVal-" + key);
+        if (lbl && typeof pct === "number") lbl.textContent = pct + "%";
+      });
     });
     $("btnAutoSpin").addEventListener("click", () => {
       state.autoSpin = !state.autoSpin;

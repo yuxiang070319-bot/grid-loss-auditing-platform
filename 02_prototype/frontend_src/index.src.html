@@ -212,7 +212,12 @@
               <p class="card-sub">中国普通用户 / 光伏产消者 / 德国 OPSD × 五类策略实测净省率（δ=2%）</p>
             </div>
             <div class="chart-toolbar">
-              <span class="chart-hint">拖拽旋转 · 滚轮缩放</span>
+              <div class="zoom-ctrl" aria-label="3D 柱状图缩放">
+                <button class="zoom-btn" type="button" data-zoom-target="bar3d" data-zoom-dir="-1" title="缩小视距">−</button>
+                <span class="zoom-val" id="zoomVal-bar3d">100%</span>
+                <button class="zoom-btn" type="button" data-zoom-target="bar3d" data-zoom-dir="1" title="放大视距">+</button>
+                <button class="zoom-btn" type="button" data-zoom-target="bar3d" data-zoom-dir="0" title="复位视角">↺</button>
+              </div>
             </div>
           </div>
           <div class="chart-canvas-wrap chart-tall">
@@ -227,7 +232,15 @@
               <h2 class="card-title">3D 立体误差曲面地形图 · 间隔 × 负荷波动分档</h2>
               <p class="card-sub">30–240 min 间隔 × 6 组用户波动档位双三次光滑插值 P95 实测误差地形</p>
             </div>
-            <span class="badge warn">峰值 16.10%</span>
+            <div class="chart-toolbar">
+              <span class="badge warn">峰值 16.10%</span>
+              <div class="zoom-ctrl" aria-label="3D 曲面图缩放">
+                <button class="zoom-btn" type="button" data-zoom-target="surface3d" data-zoom-dir="-1" title="缩小视距">−</button>
+                <span class="zoom-val" id="zoomVal-surface3d">100%</span>
+                <button class="zoom-btn" type="button" data-zoom-target="surface3d" data-zoom-dir="1" title="放大视距">+</button>
+                <button class="zoom-btn" type="button" data-zoom-target="surface3d" data-zoom-dir="0" title="复位视角">↺</button>
+              </div>
+            </div>
           </div>
           <div class="chart-canvas-wrap chart-tall">
             <div class="echarts-host" id="surface3dCanvas"></div>
@@ -241,9 +254,17 @@
           <div class="card-head">
             <div>
               <h2 class="card-title">精度—通信字节帕累托前沿 · DL/T 698.45 实测</h2>
-              <p class="card-sub">横轴单户日流量（越左越省流）× 纵轴 P95 误差（越低越准）· 直观展现零误差极致省流区</p>
+              <p class="card-sub">横轴单户日流量对数标尺（越左越省流）× 纵轴 P95 误差 · 支持框选与滚轮缩放</p>
             </div>
-            <span class="badge ok">最高净省 93.2%</span>
+            <div class="chart-toolbar">
+              <span class="badge ok">最高净省 93.2%</span>
+              <div class="zoom-ctrl" aria-label="帕累托图缩放">
+                <button class="zoom-btn" type="button" data-zoom-target="pareto" data-zoom-dir="-1" title="缩小视野">−</button>
+                <span class="zoom-val" id="zoomVal-pareto">100%</span>
+                <button class="zoom-btn" type="button" data-zoom-target="pareto" data-zoom-dir="1" title="放大核心省流区">+</button>
+                <button class="zoom-btn" type="button" data-zoom-target="pareto" data-zoom-dir="0" title="复位视图">↺</button>
+              </div>
+            </div>
           </div>
           <div class="chart-canvas-wrap chart-md">
             <div class="echarts-host" id="paretoCanvas"></div>
@@ -256,7 +277,14 @@
               <h2 class="card-title">五维工程综合效能雷达 · 选型决策对比</h2>
               <p class="card-sub">省流率 / 零误差度 / 光伏抗误触发 / 存量免改兼容 / 实时零滞后五维量化评分</p>
             </div>
-            <span class="badge info">全场景适配</span>
+            <div class="chart-toolbar">
+              <div class="zoom-ctrl" aria-label="五维雷达图缩放">
+                <button class="zoom-btn" type="button" data-zoom-target="radar" data-zoom-dir="-1" title="缩小雷达图">−</button>
+                <span class="zoom-val" id="zoomVal-radar">100%</span>
+                <button class="zoom-btn" type="button" data-zoom-target="radar" data-zoom-dir="1" title="放大雷达图">+</button>
+                <button class="zoom-btn" type="button" data-zoom-target="radar" data-zoom-dir="0" title="恢复默认比例">↺</button>
+              </div>
+            </div>
           </div>
           <div class="chart-canvas-wrap chart-md">
             <div class="echarts-host" id="radarCanvas"></div>

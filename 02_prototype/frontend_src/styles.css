@@ -900,6 +900,45 @@ code {
   white-space: nowrap;
 }
 
+.zoom-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: var(--pill-bg);
+  border: 1px solid var(--border);
+}
+
+.zoom-btn {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.zoom-btn:hover {
+  background-color: var(--surface-strong);
+  color: var(--accent);
+}
+
+.zoom-val {
+  min-width: 40px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  user-select: none;
+}
+
 .chart-canvas-wrap {
   position: relative;
   width: 100%;
@@ -923,11 +962,11 @@ code {
 }
 
 .chart-tall {
-  height: 416px;
+  height: 432px;
 }
 
 .chart-md {
-  height: 326px;
+  height: 368px;
 }
 
 .chart-legend {

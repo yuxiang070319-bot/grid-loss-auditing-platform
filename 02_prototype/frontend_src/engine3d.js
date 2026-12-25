@@ -90,11 +90,29 @@
     };
   }
 
-  function saveImageToolbox(th, filename) {
+  function saveImageToolbox(th, filename, opts) {
+    const withZoom = Boolean(opts && opts.zoom);
+    const feature = {};
+    if (withZoom) {
+      feature.dataZoom = {
+        title: { zoom: "框选区域放大", back: "还原上一步缩放" },
+        yAxisIndex: false
+      };
+      feature.restore = {
+        title: "复位缩放视图"
+      };
+    }
+    feature.saveAsImage = {
+      title: "导出 3x 高清科研图",
+      name: filename,
+      pixelRatio: 3,
+      backgroundColor: th.surface
+    };
     return {
-      right: 12,
+      right: 10,
       top: 6,
-      itemSize: 14,
+      itemSize: 13.5,
+      itemGap: 9,
       iconStyle: {
         borderColor: th.ink3
       },
@@ -103,14 +121,7 @@
           borderColor: th.accent
         }
       },
-      feature: {
-        saveAsImage: {
-          title: "导出 3x 高清科研图",
-          name: filename,
-          pixelRatio: 3,
-          backgroundColor: th.surface
-        }
-      }
+      feature
     };
   }
 
@@ -193,7 +204,26 @@
     const { host, chart } = inst;
     let curData = data;
     let autoSpin = false;
-    const defView = { alpha: 24, beta: 34, distance: 205 };
+    let zoomScale = 1.0;
+    const defView = { alpha: 24, beta: 36, distance: 255, center: [6, 2, 0] };
+
+    function shortXLabel(s) {
+      if (!s) return "";
+      if (s.includes("E8")) return "原 E8";
+      return s.replace(/^Mode\s+/i, "");
+    }
+
+    function shortYLabel(s) {
+      if (!s) return "";
+      if (s.includes("普通")) return "普通用户";
+      if (s.includes("产消")) return "光伏产消者";
+      if (s.includes("OPSD") || s.includes("德国")) return "德国 OPSD";
+      return s;
+    }
+
+    function curDistance() {
+      return Math.round(defView.distance / zoomScale);
+    }
 
     function buildOption() {
       const th = getThemeColors();
@@ -219,7 +249,7 @@
           shading: "lambert",
           bevelSize: 0.28,
           bevelSmoothness: 3,
-          barSize: [12, 12],
+          barSize: [13, 13],
           itemStyle: {
             color: seriesColors[yi % seriesColors.length],
             opacity: 0.96
@@ -258,11 +288,12 @@
         legend: {
           top: 8,
           left: 14,
-          itemWidth: 12,
-          itemHeight: 12,
-          itemGap: 18,
+          right: 48,
+          itemWidth: 11,
+          itemHeight: 11,
+          itemGap: 16,
           icon: "roundRect",
-          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 12, fontWeight: 500 }
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 500 }
         },
         tooltip: Object.assign({}, baseTooltipStyle(th), {
           formatter: (params) => {
@@ -287,7 +318,14 @@
           name: "",
           data: xCats,
           axisLine: { lineStyle: { color: th.border, width: 1.2 } },
-          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11, interval: 0, margin: 14 },
+          axisLabel: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            interval: 0,
+            margin: 12,
+            formatter: shortXLabel
+          },
           splitLine: { lineStyle: { color: th.grid } }
         },
         yAxis3D: {
@@ -295,27 +333,34 @@
           name: "",
           data: yCats,
           axisLine: { lineStyle: { color: th.border, width: 1.2 } },
-          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, margin: 12 },
+          axisLabel: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            interval: 0,
+            margin: 12,
+            formatter: shortYLabel
+          },
           splitLine: { lineStyle: { color: th.grid } }
         },
         zAxis3D: {
           type: "value",
-          name: "净省率 (%)",
+          name: "净省率(%)",
           min: 0,
           max: 100,
           interval: 25,
-          nameGap: 30,
-          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 },
+          nameGap: 26,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11, fontWeight: 600 },
           axisLine: { lineStyle: { color: th.border, width: 1.2 } },
-          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 12, formatter: (v) => (v === 0 ? "" : `${v}%`) },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 10, formatter: (v) => (v === 0 ? "" : `${v}%`) },
           splitLine: { lineStyle: { color: th.grid } }
         },
         grid3D: {
           top: 24,
-          bottom: 10,
-          boxWidth: 130,
-          boxDepth: 66,
-          boxHeight: 68,
+          bottom: 14,
+          boxWidth: 124,
+          boxDepth: 68,
+          boxHeight: 62,
           environment: "none",
           axisPointer: {
             show: true,
@@ -337,12 +382,12 @@
             projection: "perspective",
             alpha: defView.alpha,
             beta: defView.beta,
-            distance: 230,
-            minDistance: 125,
-            maxDistance: 360,
+            distance: curDistance(),
+            minDistance: 120,
+            maxDistance: 340,
             minAlpha: 8,
             maxAlpha: 72,
-            center: [0, -4, 0],
+            center: defView.center,
             autoRotate: autoSpin,
             autoRotateSpeed: 9,
             autoRotateAfterStill: 1.5,
@@ -368,10 +413,19 @@
         autoSpin = Boolean(on);
         chart.setOption({ grid3D: { viewControl: { autoRotate: autoSpin } } });
       },
+      zoom(dir) {
+        if (dir === 0) zoomScale = 1.0;
+        else zoomScale = Math.max(0.70, Math.min(1.45, Number((zoomScale + dir * 0.12).toFixed(2))));
+        chart.setOption({ grid3D: { viewControl: { distance: curDistance() } } });
+        return Math.round(zoomScale * 100);
+      },
+      getZoomPct() { return Math.round(zoomScale * 100); },
       resetView() {
+        zoomScale = 1.0;
         chart.setOption({
-          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: 230, center: [0, -4, 0] } }
+          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: defView.distance, center: defView.center } }
         });
+        return 100;
       },
       resize() { rs.resize(); },
       destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
@@ -673,7 +727,12 @@
     const { host, chart } = inst;
     let curData = data;
     let autoSpin = false;
-    const defView = { alpha: 24, beta: 38, distance: 258 };
+    let zoomScale = 1.0;
+    const defView = { alpha: 25, beta: 40, distance: 292, center: [8, 8, 0] };
+
+    function curDistance() {
+      return Math.round(defView.distance / zoomScale);
+    }
 
     function buildOption() {
       const th = getThemeColors();
@@ -759,8 +818,8 @@
           axisLabel: {
             color: th.ink2,
             fontFamily: FONT_STD,
-            fontSize: 11,
-            margin: 16,
+            fontSize: 10.5,
+            margin: 12,
             formatter: (val) => {
               const i = Math.round(val);
               return xInts[i] !== undefined ? `${xInts[i]}m` : "";
@@ -778,33 +837,33 @@
           axisLabel: {
             color: th.ink2,
             fontFamily: FONT_STD,
-            fontSize: 10.5,
-            margin: 16,
+            fontSize: 10,
+            margin: 14,
             formatter: (val) => {
               const i = Math.round(val);
-              return yGrps[i] || "";
+              return (yGrps[i] || "").replace(" ", "·");
             }
           },
           splitLine: { lineStyle: { color: th.grid } }
         },
         zAxis3D: {
           type: "value",
-          name: "P95 误差 (%)",
+          name: "误差(%)",
           min: 0,
           max: Math.max(zCeil, 16),
           interval: 4,
           nameGap: 32,
-          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 },
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11, fontWeight: 600 },
           axisLine: { lineStyle: { color: th.border, width: 1.2 } },
-          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 16, formatter: (v) => (v === 0 ? "" : `${v}%`) },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 11, formatter: (v) => (v === 0 ? "" : `${v}%`) },
           splitLine: { lineStyle: { color: th.grid } }
         },
         grid3D: {
-          top: 10,
-          bottom: 16,
-          boxWidth: 102,
-          boxDepth: 116,
-          boxHeight: 68,
+          top: 14,
+          bottom: 18,
+          boxWidth: 98,
+          boxDepth: 118,
+          boxHeight: 60,
           environment: "none",
           axisPointer: {
             show: true,
@@ -826,12 +885,12 @@
             projection: "perspective",
             alpha: defView.alpha,
             beta: defView.beta,
-            distance: defView.distance,
-            minDistance: 130,
+            distance: curDistance(),
+            minDistance: 135,
             maxDistance: 360,
             minAlpha: 10,
             maxAlpha: 72,
-            center: [0, -2, 0],
+            center: defView.center,
             autoRotate: autoSpin,
             autoRotateSpeed: 8,
             damping: 0.85
@@ -904,10 +963,19 @@
         autoSpin = Boolean(on);
         chart.setOption({ grid3D: { viewControl: { autoRotate: autoSpin } } });
       },
+      zoom(dir) {
+        if (dir === 0) zoomScale = 1.0;
+        else zoomScale = Math.max(0.70, Math.min(1.45, Number((zoomScale + dir * 0.12).toFixed(2))));
+        chart.setOption({ grid3D: { viewControl: { distance: curDistance() } } });
+        return Math.round(zoomScale * 100);
+      },
+      getZoomPct() { return Math.round(zoomScale * 100); },
       resetView() {
+        zoomScale = 1.0;
         chart.setOption({
-          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: 140, center: [0, -10, 0] } }
+          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: defView.distance, center: defView.center } }
         });
+        return 100;
       },
       resize() { rs.resize(); },
       destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
@@ -934,11 +1002,12 @@
       return {
         backgroundColor: "transparent",
         animation: !isReducedMotion(),
-        toolbox: saveImageToolbox(th, "GridLoss_跨日Telescoping衰减曲线"),
+        toolbox: saveImageToolbox(th, "GridLoss_跨日Telescoping衰减曲线", { zoom: true }),
         color: palette,
         legend: {
           top: 8,
           left: 14,
+          right: 92,
           icon: "roundRect",
           itemWidth: 14,
           itemHeight: 4,
@@ -1068,7 +1137,7 @@
         grid: {
           top: 44,
           left: 48,
-          right: 22,
+          right: 54,
           bottom: 32
         },
         xAxis: {
@@ -1120,15 +1189,13 @@
               symbol: "none",
               lineStyle: { color: th.amber, width: 1.4, type: "dashed" },
               label: {
-                formatter: "95% 达标线",
-                position: "insideEndTop",
+                formatter: "95%线",
+                position: "end",
+                distance: 6,
                 color: th.amber,
-                backgroundColor: th.isDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.92)",
-                borderRadius: 4,
-                padding: [2, 6],
                 fontFamily: FONT_STD,
                 fontSize: 10.5,
-                fontWeight: 600
+                fontWeight: 700
               },
               data: [{ yAxis: 95 }]
             }
@@ -1306,48 +1373,57 @@
   }
 
   // =========================================================================
-  // 7. 精度—通信流量帕累托前沿气泡图 (ECharts 5 · 展现极致省流+零误差作用)
+  // 7. 精度—通信流量帕累托前沿气泡图 (ECharts 5 · 对数舒展轴 + 零遮挡 + 可缩放)
   // =========================================================================
   function mountParetoFrontier(el, data) {
     const inst = initChartInstance(el);
     if (!inst) return renderFallbackNotice(el, "帕累托前沿气泡图");
     const { host, chart } = inst;
     let curData = data;
+    let zoomLevel = 0; // 0: 全景(100%), 1: 125%, 2: 150%, 3: 180%
+    const zoomRanges = [
+      { pct: 100, xMin: 450, xMax: 12500, yMin: -0.5, yMax: 3.0 },
+      { pct: 125, xMin: 480, xMax: 6800, yMin: -0.5, yMax: 3.0 },
+      { pct: 150, xMin: 500, xMax: 4200, yMin: -0.5, yMax: 2.5 },
+      { pct: 180, xMin: 500, xMax: 2600, yMin: -0.5, yMax: 1.5 }
+    ];
 
     function buildOption() {
       const th = getThemeColors();
+      const zr = zoomRanges[zoomLevel] || zoomRanges[0];
       const pts = (curData && curData.points) || [];
       const groups = [
-        { name: "本平台零误差前沿", color: th.green },
-        { name: "本平台零改规约", color: th.accent },
-        { name: "传统基线", color: th.ink3 },
-        { name: "无防护粗档", color: th.red }
+        { name: "零误差前沿", rawGroup: "本平台零误差前沿", color: th.green },
+        { name: "免改规约", rawGroup: "本平台零改规约", color: th.accent },
+        { name: "传统基线", rawGroup: "传统基线", color: th.ink3 },
+        { name: "无防护粗档", rawGroup: "无防护粗档", color: th.red }
       ];
+      const pillBg = th.isDark ? "rgba(15,23,42,0.82)" : "rgba(255,255,255,0.86)";
 
       const series = groups.map((g) => {
-        const items = pts.filter((p) => p.group === g.name).map((p) => {
-          const isZero = p.p95_err === 0 && g.name.includes("零误差");
-          const size = isZero ? 18 : (g.name.includes("本平台") ? 17 : 15);
-          // 针对 8 个实测点手工精配防重叠坐标偏移，确保 100% 零碰字
+        const items = pts.filter((p) => p.group === g.rawGroup).map((p) => {
+          const isZero = p.p95_err === 0 && g.rawGroup.includes("零误差");
+          const size = isZero ? 18 : (g.rawGroup.includes("本平台") ? 16 : 14);
+          // 对数 X 轴下 8 个点天然舒展，再配精确错位标签，彻底杜绝任何碰字或压轴
           let pos = "top";
-          let off = [0, -4];
+          let off = [0, -6];
           let shortName = p.name.replace(" (本平台)", "").replace(" (+6B 零误差)", "");
           if (shortName.includes("Mode B-240")) {
-            pos = "right"; off = [4, -46]; shortName = "B-240 (620B, 0%)";
+            pos = "top"; off = [16, -8]; shortName = "B-240\n620B · 0%";
           } else if (shortName.includes("Mode B-120")) {
-            pos = "right"; off = [4, -22]; shortName = "B-120 (1.19kB, 0%)";
+            pos = "top"; off = [0, -40]; shortName = "B-120\n1.19kB · 0%";
           } else if (shortName.includes("Mode C-120")) {
-            pos = "right"; off = [8, 0]; shortName = "C-120/15 (1.93kB, 0%)";
+            pos = "top"; off = [14, -8]; shortName = "C-120/15\n1.93kB · 0%";
           } else if (shortName.includes("Mode A-120")) {
-            pos = "top"; off = [0, -6];
+            pos = "top"; off = [0, -8]; shortName = "Mode A-120";
           } else if (shortName.includes("Mode A-60")) {
-            pos = "right"; off = [8, 2];
+            pos = "right"; off = [8, 4]; shortName = "Mode A-60";
           } else if (shortName.includes("无补偿")) {
-            pos = "right"; off = [8, 0];
+            pos = "right"; off = [8, 0]; shortName = "无补偿 60m";
           } else if (shortName.includes("原研究")) {
-            pos = "left"; off = [-8, -6];
+            pos = "left"; off = [-8, -14]; shortName = "原研究 E8";
           } else if (shortName.includes("15min")) {
-            pos = "left"; off = [-8, 0];
+            pos = "left"; off = [-8, -12]; shortName = "15m 全量";
           }
           return {
             name: p.name,
@@ -1358,12 +1434,16 @@
               show: true,
               position: pos,
               offset: off,
-              distance: 6,
+              distance: 5,
               formatter: () => shortName,
               color: isZero ? g.color : th.ink2,
-              fontWeight: isZero ? 700 : 500,
+              backgroundColor: pillBg,
+              borderRadius: 4,
+              padding: [2, 4],
+              lineHeight: 13,
+              fontWeight: isZero ? 700 : 600,
               fontFamily: FONT_STD,
-              fontSize: 10.5
+              fontSize: 10
             }
           };
         });
@@ -1379,21 +1459,21 @@
             ]),
             borderColor: th.surface,
             borderWidth: 2,
-            shadowBlur: 14,
-            shadowColor: rgba(g.color, 0.42)
+            shadowBlur: 12,
+            shadowColor: rgba(g.color, 0.40)
           },
-          emphasis: { scale: 1.3 }
+          emphasis: { scale: 1.28 }
         };
-        if (g.name === "无防护粗档") {
+        if (g.rawGroup === "无防护粗档") {
           baseObj.markLine = {
             silent: true,
             symbol: "none",
             lineStyle: { color: th.red, width: 1.4, type: "dashed" },
             label: {
-              formatter: "δ = 2.0% 误差红线",
+              formatter: "δ = 2.0% 红线",
               position: "insideEndTop",
               color: th.red,
-              backgroundColor: th.isDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.9)",
+              backgroundColor: pillBg,
               borderRadius: 4,
               padding: [2, 6],
               fontFamily: FONT_STD,
@@ -1403,12 +1483,12 @@
             data: [{ yAxis: 2.0 }]
           };
         }
-        if (g.name === "本平台零误差前沿") {
+        if (g.rawGroup === "本平台零误差前沿") {
           baseObj.markArea = {
             silent: true,
             itemStyle: {
               color: new global.echarts.graphic.LinearGradient(0, 0, 1, 0, [
-                { offset: 0, color: rgba(th.green, th.isDark ? 0.20 : 0.14) },
+                { offset: 0, color: rgba(th.green, th.isDark ? 0.18 : 0.12) },
                 { offset: 1, color: rgba(th.green, 0.02) }
               ]),
               borderColor: rgba(th.green, 0.28),
@@ -1417,13 +1497,14 @@
             },
             label: {
               show: true,
-              position: "insideTopRight",
+              position: "insideTopLeft",
+              distance: 6,
               color: th.green,
               fontFamily: FONT_STD,
-              fontSize: 10.5,
+              fontSize: 10,
               fontWeight: 700
             },
-            data: [[{ name: "零误差省流最优前沿", xAxis: 250, yAxis: -0.22 }, { xAxis: 5600, yAxis: 0.72 }]]
+            data: [[{ name: "零误差省流最优区", xAxis: 490, yAxis: -0.22 }, { xAxis: 2350, yAxis: 1.38 }]]
           };
         }
         return baseObj;
@@ -1441,21 +1522,22 @@
           silent: true,
           symbol: "none",
           data: frontierPts,
-          lineStyle: { color: rgba(th.green, 0.65), width: 2.5, type: "solid" }
+          lineStyle: { color: rgba(th.green, 0.65), width: 2.4, type: "solid" }
         });
       }
 
       return {
         backgroundColor: "transparent",
         animation: !isReducedMotion(),
-        toolbox: saveImageToolbox(th, "GridLoss_精度与通信字节帕累托前沿"),
+        toolbox: saveImageToolbox(th, "GridLoss_精度与通信字节帕累托前沿", { zoom: true }),
         legend: {
-          top: 6,
-          left: 14,
+          top: 8,
+          left: 12,
+          right: 92,
           icon: "circle",
-          itemWidth: 9,
-          itemHeight: 9,
-          itemGap: 14,
+          itemWidth: 8,
+          itemHeight: 8,
+          itemGap: 12,
           data: groups.map((g) => g.name),
           textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 }
         },
@@ -1471,25 +1553,36 @@
             ].join("");
           }
         }),
-        grid: { top: 62, left: 56, right: 26, bottom: 44 },
+        grid: { top: 68, left: 56, right: 26, bottom: 48 },
         xAxis: {
-          type: "value",
-          name: "单户日通信流量 (DL/T 698.45 字节，越左越省流)",
+          type: "log",
+          logBase: 10,
+          name: "单户日通信流量 (DL/T 698.45 对数标尺 · 越左越省流)",
           nameLocation: "middle",
-          nameGap: 26,
-          min: 0,
-          max: 10000,
-          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 },
+          nameGap: 28,
+          min: zr.xMin,
+          max: zr.xMax,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5 },
           axisLine: { lineStyle: { color: th.border } },
           splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
-          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, formatter: (v) => (v === 0 ? "0" : `${(v / 1000).toFixed(0)}k B`) }
+          axisLabel: {
+            color: th.ink3,
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            formatter: (v) => {
+              if (v === 500 || v === 1000 || v === 2000 || v === 5000 || v === 10000) {
+                return v >= 1000 ? `${v / 1000}k B` : `${v} B`;
+              }
+              return "";
+            }
+          }
         },
         yAxis: {
           type: "value",
           name: "P95 误差 (%)",
-          nameGap: 12,
-          min: -0.5,
-          max: 3.0,
+          nameGap: 14,
+          min: zr.yMin,
+          max: zr.yMax,
           interval: 0.5,
           nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5 },
           splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
@@ -1497,7 +1590,7 @@
             color: th.ink3,
             fontFamily: FONT_STD,
             fontSize: 10.5,
-            formatter: (v) => (v < 0 ? "" : `${Number(v).toFixed(1)}%`)
+            formatter: (v) => (v < 0 || v > 3.01 ? "" : `${Number(v).toFixed(1)}%`)
           }
         },
         series
@@ -1515,19 +1608,42 @@
     return {
       update(nd) { curData = nd; apply(true); },
       setTheme() { apply(true); },
+      zoom(dir) {
+        if (dir === 0) zoomLevel = 0;
+        else zoomLevel = Math.max(0, Math.min(zoomRanges.length - 1, zoomLevel + dir));
+        apply(true);
+        return zoomRanges[zoomLevel].pct;
+      },
+      getZoomPct() { return zoomRanges[zoomLevel].pct; },
+      resetView() { zoomLevel = 0; apply(true); return 100; },
       resize() { rs.resize(); },
       destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 8. 五维工程综合效能雷达图 (ECharts 5 · 辅助工程选型决策)
+  // 8. 五维工程综合效能雷达图 (ECharts 5 · 饱满居中 + 支持实时缩放)
   // =========================================================================
   function mountRadarModes(el, data) {
     const inst = initChartInstance(el);
     if (!inst) return renderFallbackNotice(el, "五维效能雷达图");
     const { host, chart } = inst;
     let curData = data;
+    let scalePct = 100; // 75% ~ 125%，对应实际半径 48% ~ 78%
+
+    function calcRadius() {
+      const r = Math.round(64 * (scalePct / 100));
+      return `${Math.max(46, Math.min(78, r))}%`;
+    }
+
+    function shortRadarName(name) {
+      if (!name) return "";
+      if (name.includes("E8")) return "原 E8";
+      if (name.includes("A-60")) return "Mode A-60";
+      if (name.includes("C-120")) return "Mode C-120/15";
+      if (name.includes("B-120")) return "Mode B-120";
+      return name;
+    }
 
     function buildOption() {
       const th = getThemeColors();
@@ -1546,23 +1662,24 @@
         toolbox: saveImageToolbox(th, "GridLoss_五维工程综合效能雷达图"),
         color: colors,
         legend: {
-          top: 8,
-          left: 14,
+          bottom: 8,
+          left: "center",
           icon: "roundRect",
           itemWidth: 12,
           itemHeight: 4,
           itemGap: 14,
-          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5 }
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 },
+          formatter: shortRadarName
         },
         tooltip: Object.assign({}, baseTooltipStyle(th), { trigger: "item" }),
         radar: {
           shape: "circle",
-          center: ["50%", "58%"],
-          radius: "61%",
+          center: ["50%", "47%"],
+          radius: calcRadius(),
           splitNumber: 4,
           indicator: inds,
           axisName: {
-            color: th.ink2,
+            color: th.ink,
             fontFamily: FONT_STD,
             fontSize: 11.5,
             fontWeight: 600
@@ -1573,8 +1690,8 @@
           splitArea: {
             areaStyle: {
               color: th.isDark
-                ? ["rgba(56,189,248,0.03)", "rgba(56,189,248,0.06)"]
-                : ["rgba(0,113,227,0.018)", "rgba(0,113,227,0.042)"]
+                ? ["rgba(56,189,248,0.03)", "rgba(56,189,248,0.065)"]
+                : ["rgba(0,113,227,0.018)", "rgba(0,113,227,0.045)"]
             }
           }
         },
@@ -1582,7 +1699,7 @@
           {
             type: "radar",
             symbol: "circle",
-            symbolSize: 6,
+            symbolSize: 6.5,
             data: ser.map((s, idx) => ({
               name: s.name,
               value: s.values,
@@ -1610,19 +1727,46 @@
       chart.setOption(buildOption(), notMerge);
     }
 
+    const onWheel = (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      scalePct = Math.max(75, Math.min(125, scalePct + dir * 10));
+      chart.setOption({ radar: { radius: calcRadius() } });
+      const lbl = document.getElementById("zoomVal-radar");
+      if (lbl) lbl.textContent = `${scalePct}%`;
+    };
+    host.addEventListener("wheel", onWheel, { passive: false });
+
     const rs = attachResize(host, chart);
     apply(true);
 
     return {
       update(nd) { curData = nd; apply(true); },
       setTheme() { apply(true); },
+      zoom(dir) {
+        if (dir === 0) scalePct = 100;
+        else scalePct = Math.max(75, Math.min(125, scalePct + dir * 10));
+        chart.setOption({ radar: { radius: calcRadius() } });
+        return scalePct;
+      },
+      getZoomPct() { return scalePct; },
+      resetView() {
+        scalePct = 100;
+        chart.setOption({ radar: { radius: calcRadius() } });
+        return 100;
+      },
       resize() { rs.resize(); },
-      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
+      destroy() {
+        host.removeEventListener("wheel", onWheel);
+        rs.disconnect();
+        if (!chart.isDisposed()) chart.dispose();
+      }
     };
   }
 
   // =========================================================================
-  // 9. 防假高损 & 防误报二级分流治理成效双联图 (ECharts 5)
+  // 9. 防假高损 & 防误报二级分流治理成效双联图 (ECharts 5 · 零重叠精排)
   // =========================================================================
   function mountGovernanceImpact(el, data) {
     const inst = initChartInstance(el);
@@ -1639,18 +1783,28 @@
         backgroundColor: "transparent",
         animation: !isReducedMotion(),
         toolbox: saveImageToolbox(th, "GridLoss_防假高损与防误报治理成效"),
+        legend: {
+          top: 6,
+          right: 48,
+          icon: "roundRect",
+          itemWidth: 11,
+          itemHeight: 8,
+          itemGap: 14,
+          data: ["传统单日告警", "本平台二级分流"],
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 }
+        },
         title: [
           {
             text: "四维对称防火墙 · 假线损 P95 (pp)",
-            left: "24%",
-            top: 10,
+            left: "25%",
+            top: 32,
             textAlign: "center",
             textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 }
           },
           {
             text: "二级分流 · 1,000 组真/假异常 (%)",
-            left: "72%",
-            top: 10,
+            left: "76%",
+            top: 32,
             textAlign: "center",
             textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 }
           }
@@ -1660,8 +1814,8 @@
           axisPointer: { type: "shadow" }
         }),
         grid: [
-          { left: 46, right: "54%", top: 48, bottom: 48 },
-          { left: "56%", right: 24, top: 48, bottom: 48 }
+          { left: 48, right: "55%", top: 68, bottom: 52 },
+          { left: "58%", right: 20, top: 68, bottom: 52 }
         ],
         xAxis: [
           {
@@ -1670,7 +1824,7 @@
             data: ["非对称失配\n(左矩/梯形)", "对称梯形\n(契约拦截)", "Mode B\n(+6B 配平)"],
             axisLine: { lineStyle: { color: th.border } },
             axisTick: { show: false },
-            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14, margin: 10 }
           },
           {
             gridIndex: 1,
@@ -1678,7 +1832,7 @@
             data: ["假异常误报率\n(越低越好)", "真窃电检出率\n(越高越好)"],
             axisLine: { lineStyle: { color: th.border } },
             axisTick: { show: false },
-            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+            axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14, margin: 10 }
           }
         ],
         yAxis: [
@@ -1693,7 +1847,7 @@
           {
             gridIndex: 1,
             type: "value",
-            max: 118,
+            max: 120,
             interval: 25,
             splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
             axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10, formatter: (v) => (v > 100 ? "" : `${v}%`) }
@@ -1705,7 +1859,7 @@
             type: "bar",
             xAxisIndex: 0,
             yAxisIndex: 0,
-            barMaxWidth: 36,
+            barMaxWidth: 34,
             data: sym.dlam_p95_pp.map((v, i) => {
               const c = i === 0 ? th.red : (i === 1 ? th.accent : th.green);
               return {
@@ -1725,6 +1879,7 @@
             label: {
               show: true,
               position: "top",
+              distance: 6,
               color: th.ink,
               fontFamily: FONT_STD,
               fontSize: 11,
@@ -1737,8 +1892,8 @@
             type: "bar",
             xAxisIndex: 1,
             yAxisIndex: 1,
-            barMaxWidth: 28,
-            barGap: "26%",
+            barMaxWidth: 26,
+            barGap: "36%",
             itemStyle: {
               color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
                 { offset: 0, color: th.red },
@@ -1753,11 +1908,12 @@
             label: {
               show: true,
               position: "top",
-              color: th.ink2,
+              distance: 6,
+              color: th.red,
               fontFamily: FONT_STD,
-              fontSize: 10.5,
-              fontWeight: 600,
-              formatter: "传统\n{c}%"
+              fontSize: 11,
+              fontWeight: 700,
+              formatter: "{c}%"
             }
           },
           {
@@ -1765,7 +1921,7 @@
             type: "bar",
             xAxisIndex: 1,
             yAxisIndex: 1,
-            barMaxWidth: 28,
+            barMaxWidth: 26,
             itemStyle: {
               color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
                 { offset: 0, color: th.green },
@@ -1780,11 +1936,12 @@
             label: {
               show: true,
               position: "top",
+              distance: 6,
               color: th.green,
               fontFamily: FONT_STD,
-              fontSize: 10.5,
+              fontSize: 11,
               fontWeight: 700,
-              formatter: "本平台\n{c}%"
+              formatter: "{c}%"
             }
           }
         ]
@@ -1808,7 +1965,7 @@
   }
 
   // =========================================================================
-  // 10. 回采触发率三级压降与台区 Top-K 协同效能双轴图 (ECharts 5)
+  // 10. 回采触发率三级压降与台区 Top-K 协同效能双轴图 (ECharts 5 · 零重叠精排)
   // =========================================================================
   function mountTopKCollab(el, data) {
     const inst = initChartInstance(el);
@@ -1816,10 +1973,19 @@
     const { host, chart } = inst;
     let curData = data;
 
+    function compactStageName(name) {
+      if (!name) return "";
+      if (name.includes("E8")) return "原研究 E8\n(盲触发)";
+      if (name.includes("A-60")) return "Mode A-60\n(式10b闭环)";
+      if (name.includes("0.2%")) return "Top-K 协同\n(δ=0.2%)";
+      if (name.includes("0.5%")) return "Top-K 协同\n(δ=0.5%)";
+      return name;
+    }
+
     function buildOption() {
       const th = getThemeColors();
       const stages = (curData && curData.stages) || [];
-      const names = stages.map((s) => s.name);
+      const names = stages.map((s) => compactStageName(s.name));
       const backfills = stages.map((s) => s.backfill_pct);
       const savings = stages.map((s) => s.saving_pct);
 
@@ -1828,12 +1994,13 @@
         animation: !isReducedMotion(),
         toolbox: saveImageToolbox(th, "GridLoss_TopK边端协同回采压降"),
         legend: {
-          top: 6,
+          top: 8,
           left: 14,
+          right: 48,
           icon: "roundRect",
           itemWidth: 12,
           itemHeight: 8,
-          itemGap: 16,
+          itemGap: 14,
           textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11 }
         },
         tooltip: Object.assign({}, baseTooltipStyle(th), {
@@ -1850,19 +2017,19 @@
             ].join("");
           }
         }),
-        grid: { top: 64, left: 52, right: 52, bottom: 46 },
+        grid: { top: 76, left: 52, right: 52, bottom: 50 },
         xAxis: {
           type: "category",
           data: names,
           axisLine: { lineStyle: { color: th.border } },
           axisTick: { show: false },
-          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14 }
+          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, lineHeight: 14, margin: 10 }
         },
         yAxis: [
           {
             type: "value",
             name: "回采率 (%)",
-            nameGap: 12,
+            nameGap: 14,
             min: 0,
             max: 100,
             interval: 25,
@@ -1873,7 +2040,7 @@
           {
             type: "value",
             name: "净省率 (%)",
-            nameGap: 12,
+            nameGap: 14,
             min: 0,
             max: 100,
             interval: 25,
@@ -1887,7 +2054,7 @@
             name: "户-日触发回采率（越低越优）",
             type: "bar",
             yAxisIndex: 0,
-            barMaxWidth: 40,
+            barMaxWidth: 38,
             data: backfills.map((v, i) => {
               const c = i === 0 ? th.red : (i === 1 ? th.amber : th.accent);
               return {
@@ -1907,6 +2074,7 @@
             label: {
               show: true,
               position: "top",
+              distance: 6,
               color: th.ink,
               fontFamily: FONT_STD,
               fontSize: 11,
@@ -1925,7 +2093,7 @@
               value: v,
               label: {
                 position: i === 0 ? "right" : "top",
-                offset: i === 0 ? [10, 0] : [0, -2]
+                offset: i === 0 ? [18, -14] : [0, -4]
               }
             })),
             lineStyle: {
@@ -1945,8 +2113,8 @@
               show: true,
               distance: 6,
               color: th.green,
-              backgroundColor: th.isDark ? "rgba(15,23,42,0.90)" : "rgba(255,255,255,0.95)",
-              borderColor: rgba(th.green, 0.42),
+              backgroundColor: th.isDark ? "rgba(15,23,42,0.92)" : "rgba(255,255,255,0.96)",
+              borderColor: rgba(th.green, 0.45),
               borderWidth: 1,
               borderRadius: 6,
               padding: [3, 7],
