@@ -5,7 +5,7 @@ Flask 应用工厂（backend/__init__.py）
 """
 
 from pathlib import Path
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from .ai_service import AIService
 from .analytics import AnalyticsEngine
@@ -27,6 +27,7 @@ def create_app(
     app = Flask(
         __name__,
         template_folder=str(cfg.PROTO_DIR / "app" / "templates"),
+        static_folder=str(cfg.PROTO_DIR / "app" / "static"),
     )
     app.config["SECRET_KEY"] = cfg.SECRET_KEY
     app.config["MAX_CONTENT_LENGTH"] = cfg.MAX_UPLOAD_MB * 1024 * 1024
@@ -66,6 +67,10 @@ def create_app(
     @app.route("/")
     def index():
         return render_template("index.html")
+
+    @app.route("/vendor/<path:filename>")
+    def serve_vendor(filename: str):
+        return send_from_directory(str(cfg.PROTO_DIR / "app" / "static" / "vendor"), filename)
 
     # === 向后兼容原 /api/* 路径（零破坏升级） ===
     def _legacy_json_dict() -> dict:

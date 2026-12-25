@@ -454,11 +454,13 @@
     if (!state.charts.ovLine && $("ovLineCanvas")) {
       state.charts.ovLine = window.GridCharts.mountMultiLine($("ovLineCanvas"), lm, { onHover: showTooltip });
     } else if (state.charts.ovLine) {
+      state.charts.ovLine.resize && state.charts.ovLine.resize();
       state.charts.ovLine.setTheme();
     }
     if (!state.charts.ovCov && $("ovCovCanvas")) {
       state.charts.ovCov = window.GridCharts.mountAreaCoverage($("ovCovCanvas"), lm.area_coverage, { onHover: showTooltip });
     } else if (state.charts.ovCov) {
+      state.charts.ovCov.resize && state.charts.ovCov.resize();
       state.charts.ovCov.setTheme();
     }
   }
@@ -468,19 +470,43 @@
     const d = state.charts3dData;
     if (!state.charts.bar3d && $("bar3dCanvas")) {
       state.charts.bar3d = window.GridCharts.mountBar3D($("bar3dCanvas"), d.bar3d, { onHover: showTooltip });
-    } else if (state.charts.bar3d) state.charts.bar3d.setTheme();
+    } else if (state.charts.bar3d) {
+      state.charts.bar3d.resize && state.charts.bar3d.resize();
+      state.charts.bar3d.setTheme();
+    }
 
     if (!state.charts.pie3d && $("pie3dCanvas")) {
       state.charts.pie3d = window.GridCharts.mountPie3D($("pie3dCanvas"), d.pie3d, { onHover: showTooltip });
-    } else if (state.charts.pie3d) state.charts.pie3d.setTheme();
+    } else if (state.charts.pie3d) {
+      state.charts.pie3d.resize && state.charts.pie3d.resize();
+      state.charts.pie3d.setTheme();
+    }
 
     if (!state.charts.surface3d && $("surface3dCanvas")) {
       state.charts.surface3d = window.GridCharts.mountSurface3D($("surface3dCanvas"), d.surface3d, { onHover: showTooltip });
-    } else if (state.charts.surface3d) state.charts.surface3d.setTheme();
+    } else if (state.charts.surface3d) {
+      state.charts.surface3d.resize && state.charts.surface3d.resize();
+      state.charts.surface3d.setTheme();
+    }
 
     if (!state.charts.line3d && $("line3dCanvas")) {
       state.charts.line3d = window.GridCharts.mountMultiLine($("line3dCanvas"), d.line_multi, { onHover: showTooltip });
-    } else if (state.charts.line3d) state.charts.line3d.setTheme();
+    } else if (state.charts.line3d) {
+      state.charts.line3d.resize && state.charts.line3d.resize();
+      state.charts.line3d.setTheme();
+    }
+  }
+
+  function remountAllCharts() {
+    Object.keys(state.charts).forEach((k) => {
+      if (state.charts[k] && state.charts[k].destroy) state.charts[k].destroy();
+      delete state.charts[k];
+    });
+    if (state.activeView === "overview") ensureOverviewCharts();
+    if (state.activeView === "charts3d") ensure3DCharts();
+    if (state.activeView === "meter" && state.lastMeterSim && $("oscCanvas")) {
+      state.charts.osc = window.GridCharts.mountOscilloscope($("oscCanvas"), state.lastMeterSim, { onHover: showTooltip });
+    }
   }
 
   // ======================== Simulations ========================
@@ -517,6 +543,7 @@
       if (!state.charts.osc) {
         state.charts.osc = window.GridCharts.mountOscilloscope($("oscCanvas"), res, { onHover: showTooltip });
       } else {
+        state.charts.osc.resize && state.charts.osc.resize();
         state.charts.osc.update(res);
       }
     }
@@ -1442,16 +1469,18 @@
     });
 
     // 3D studio controls
-    $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        state.pieMode = b.dataset.piemode;
-        if (state.charts.pie3d && state.charts.pie3d.setMode) state.charts.pie3d.setMode(state.pieMode);
+    if ($("pie3dModeGroup")) {
+      $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("active"));
+          b.classList.add("active");
+          state.pieMode = b.dataset.piemode;
+          if (state.charts.pie3d && state.charts.pie3d.setMode) state.charts.pie3d.setMode(state.pieMode);
+        });
       });
-    });
+    }
     $("btnReset3DAll").addEventListener("click", () => {
-      ["bar3d", "pie3d", "surface3d"].forEach((k) => {
+      ["bar3d", "surface3d"].forEach((k) => {
         if (state.charts[k] && state.charts[k].resetView) state.charts[k].resetView();
       });
       showToast("已复位全部 3D 图表视角", "info");
@@ -1459,7 +1488,7 @@
     $("btnAutoSpin").addEventListener("click", () => {
       state.autoSpin = !state.autoSpin;
       $("btnAutoSpin").textContent = state.autoSpin ? "暂停自动旋转" : "开启柔和自转";
-      ["bar3d", "pie3d", "surface3d"].forEach((k) => {
+      ["bar3d", "surface3d"].forEach((k) => {
         if (state.charts[k] && state.charts[k].setAutoSpin) state.charts[k].setAutoSpin(state.autoSpin);
       });
     });
@@ -1600,10 +1629,11 @@
       if (sec) sec.scrollIntoView({ behavior: "smooth", block: "center" });
     });
 
-    // Keyboard shortcut Esc closes drawer/modal
+    // Keyboard shortcut Esc closes drawer/modal & async ECharts fallback reload
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { closeDrawer(); closeLoginModal(); }
     });
+    window.addEventListener("gridcharts-ready", remountAllCharts);
   }
 
   async function init() {

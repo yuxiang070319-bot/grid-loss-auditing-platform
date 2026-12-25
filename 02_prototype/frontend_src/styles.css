@@ -916,12 +916,18 @@ code {
   touch-action: none;
 }
 
+.echarts-host {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
 .chart-tall {
-  height: 376px;
+  height: 416px;
 }
 
 .chart-md {
-  height: 312px;
+  height: 326px;
 }
 
 .chart-legend {

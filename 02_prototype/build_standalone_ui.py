@@ -10,11 +10,13 @@ Modular Frontend Bundler (02_prototype/build_standalone_ui.py)
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 PROTO_DIR = Path(__file__).resolve().parent
 SRC_ROOT = PROTO_DIR.parent
 FE_DIR = PROTO_DIR / "frontend_src"
+VENDOR_SRC = PROTO_DIR / "app" / "static" / "vendor"
 DESK_ROOT = Path(r"D:\桌面\台区线损技术解决方案")
 
 
@@ -120,6 +122,20 @@ def build():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding="utf-8")
         print(f"[BUILD OK] {target} ({len(html.encode('utf-8')) / 1024:.1f} KB)")
+
+    # 同步本地专业 ECharts + ECharts-GL 静态库到各交付/Pages 目录，确保在线与离线均毫秒级秒开 WebGL 3D
+    if VENDOR_SRC.exists():
+        vendor_targets = [
+            PROTO_DIR / "app" / "vendor",
+            SRC_ROOT / "docs" / "vendor",
+        ]
+        if DESK_ROOT.exists():
+            vendor_targets.append(DESK_ROOT / "vendor")
+        for vt in vendor_targets:
+            vt.mkdir(parents=True, exist_ok=True)
+            for js_file in VENDOR_SRC.glob("*.js"):
+                shutil.copy2(js_file, vt / js_file.name)
+            print(f"[VENDOR SYNC] {vt}")
 
 
 if __name__ == "__main__":

@@ -171,7 +171,7 @@
             <span class="badge info">实测收敛</span>
           </div>
           <div class="chart-canvas-wrap chart-md">
-            <canvas id="ovLineCanvas"></canvas>
+            <div class="echarts-host" id="ovLineCanvas"></div>
           </div>
         </article>
 
@@ -184,7 +184,7 @@
             <span class="badge ok">T007 2户达 100%</span>
           </div>
           <div class="chart-canvas-wrap chart-md">
-            <canvas id="ovCovCanvas"></canvas>
+            <div class="echarts-host" id="ovCovCanvas"></div>
           </div>
         </article>
       </div>
@@ -195,7 +195,7 @@
       <div class="view-head">
         <div>
           <h1 class="view-title">立体 3D 交互数据可视化中心</h1>
-          <p class="view-desc">原生硬件加速 Canvas 3D 投影 · 支持鼠标拖拽 360° 惯性旋转、悬浮高精度读数与多主题实时联动</p>
+          <p class="view-desc">Apache ECharts + ECharts-GL 专业 WebGL 渲染 · 支持 360° 轨道旋转与滚轮缩放、物理倒角光影、多主题联动与 3x 高清科研图导出</p>
         </div>
         <div class="action-row">
           <button class="btn btn-ghost btn-sm" id="btnReset3DAll" type="button">重置全部 3D 视角</button>
@@ -212,61 +212,42 @@
               <p class="card-sub">中国普通用户 / 光伏产消者 / 德国 OPSD × 五类策略实测净省率（δ=2%）</p>
             </div>
             <div class="chart-toolbar">
-              <span class="chart-hint">拖拽旋转</span>
+              <span class="chart-hint">拖拽旋转 · 滚轮缩放</span>
             </div>
           </div>
           <div class="chart-canvas-wrap chart-tall">
-            <canvas id="bar3dCanvas"></canvas>
+            <div class="echarts-host" id="bar3dCanvas"></div>
           </div>
         </article>
 
-        <!-- 3D Pie Chart -->
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">3D 立体饼图 · 光伏产消者运行日分流构成</h2>
-              <p class="card-sub">悬停或点击扇区弹簧弹射 · 支持一键对比原 E8 盲回退结构</p>
-            </div>
-            <div class="seg-group" id="pie3dModeGroup">
-              <button class="seg-btn active" data-piemode="mode_a" type="button">Mode A-60</button>
-              <button class="seg-btn" data-piemode="legacy" type="button">原研究 E8</button>
-            </div>
-          </div>
-          <div class="chart-canvas-wrap chart-tall">
-            <canvas id="pie3dCanvas"></canvas>
-          </div>
-        </article>
-      </div>
-
-      <div class="grid-2" style="margin-top: 14px;">
         <!-- 3D Surface Chart -->
         <article class="card">
           <div class="card-head">
             <div>
               <h2 class="card-title">3D 立体误差曲面地形图 · 间隔 × 负荷波动分档</h2>
-              <p class="card-sub">30–240 min 间隔 × 6 组用户波动档位复合梯形 P95 实测误差三维地形</p>
+              <p class="card-sub">30–240 min 间隔 × 6 组用户波动档位双三次光滑插值 P95 实测误差地形</p>
             </div>
             <span class="badge warn">峰值 16.10%</span>
           </div>
           <div class="chart-canvas-wrap chart-tall">
-            <canvas id="surface3dCanvas"></canvas>
-          </div>
-        </article>
-
-        <!-- Multi-Series Line Chart -->
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">多系列交互折线图 · 60 / 120 / 240 min 跨日衰减</h2>
-              <p class="card-sub">滑动十字准星对比不同粗档步长在 1~30 日核算窗口的聚合误差收敛</p>
-            </div>
-            <span class="badge info">Telescoping 定理</span>
-          </div>
-          <div class="chart-canvas-wrap chart-tall">
-            <canvas id="line3dCanvas"></canvas>
+            <div class="echarts-host" id="surface3dCanvas"></div>
           </div>
         </article>
       </div>
+
+      <!-- Full-Width Multi-Series Line Chart -->
+      <article class="card" style="margin-top: 14px;">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">多系列交互折线图 · 60 / 120 / 240 min 跨日衰减</h2>
+            <p class="card-sub">滑动十字准星对比不同粗档步长在 1~30 日核算窗口的聚合误差收敛</p>
+          </div>
+          <span class="badge info">Telescoping 定理</span>
+        </div>
+        <div class="chart-canvas-wrap chart-md">
+          <div class="echarts-host" id="line3dCanvas"></div>
+        </div>
+      </article>
     </section>
 
     <!-- ==================== VIEW 3: BOUNDARY OSCILLOSCOPE ==================== -->
@@ -303,7 +284,7 @@
         <div class="meter-banner" id="meterMetaBanner"></div>
 
         <div class="chart-canvas-wrap chart-tall" style="margin-top: 10px;">
-          <canvas id="oscCanvas"></canvas>
+          <div class="echarts-host" id="oscCanvas"></div>
         </div>
       </article>
 
@@ -755,6 +736,38 @@
 
   <!-- Embedded Verified Dataset for Zero-Dependency Offline Execution -->
   <script id="embedded-data" type="application/json">/*__INJECT_DATA__*/</script>
+  <!-- Apache ECharts 5 + ECharts-GL 2 (Local First, CDN Auto-Fallback) -->
+  <script src="./vendor/echarts.min.js"></script>
+  <script src="./vendor/echarts-gl.min.js"></script>
+  <script>
+    (function () {
+      function loadScript(src, next) {
+        var s = document.createElement("script");
+        s.src = src;
+        s.onload = function () { next(true); };
+        s.onerror = function () { next(false); };
+        document.head.appendChild(s);
+      }
+      function ensureGL() {
+        if (window.echarts && window.echarts.graphic) {
+          loadScript("https://registry.npmmirror.com/echarts-gl/2.0.9/files/dist/echarts-gl.min.js", function (ok) {
+            if (ok) window.dispatchEvent(new Event("gridcharts-ready"));
+            else loadScript("https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js", function () {
+              window.dispatchEvent(new Event("gridcharts-ready"));
+            });
+          });
+        }
+      }
+      if (typeof window.echarts === "undefined") {
+        loadScript("https://registry.npmmirror.com/echarts/5.5.1/files/dist/echarts.min.js", function (ok) {
+          if (ok) ensureGL();
+          else loadScript("https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js", function (ok2) {
+            if (ok2) ensureGL();
+          });
+        });
+      }
+    })();
+  </script>
   <script>
 /*__INJECT_ENGINE3D__*/
   </script>

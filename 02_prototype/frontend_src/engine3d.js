@@ -1,10 +1,12 @@
 /* ============================================================================
- * GridCharts — 原生零依赖高 DPI 硬件加速 3D/2D 立体图表引擎 (frontend_src/engine3d.js)
+ * GridCharts Pro — Apache ECharts 5 + ECharts-GL 2 专业 WebGL 3D/2D 渲染引擎
  * 特性：
- *   - 零 CDN 依赖，双击本地 HTML 与在线模式 100% 一致流畅运行
- *   - Apple Design 物理惯性拖拽（pointerdown + setPointerCapture + 指数阻尼滑行 + 随时可打断）
- *   - 实时感知 5 款 CSS 主题变量（切换主题即刻同步重绘所有 3D 光照与文字对比度）
- *   - 6 大核心组件：Bar3D / Pie3D / Surface3D / MultiLine / AreaCoverage / Oscilloscope
+ *   1. 真实 WebGL 3D 硬件渲染（真实三点布光、实体倒角、柔和阴影、抗锯齿与 360° 自由缩放旋转）
+ *   2. 3D 立体柱状图（bar3D + 物理倒角 + 三维空间激光引导线 + 零标签遮挡）
+ *   3. 3D 立体环饼图（ECharts-GL 参数方程超椭圆倒角光滑实体环盘 + 零切片条纹）
+ *   4. 3D 立体误差地形曲面（Catmull-Rom 双三次平滑插值 55×45 科研级地形网格 + 峰值红宝石标注）
+ *   5. 专业 ECharts 5 多系列衰减折线图、15 台区覆盖率跃迁图与 28h 日界示波器（均支持 3x 高清 PNG 导出）
+ *   6. 5 款主题实时联动换肤，极端无库环境优雅降级
  * ============================================================================ */
 (function (global) {
   "use strict";
@@ -28,16 +30,6 @@
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
 
-  function shadeColor(hex, factor) {
-    const [r, g, b] = hexToRgb(hex);
-    const clamp = (x) => Math.max(0, Math.min(255, Math.round(x)));
-    if (factor >= 0) {
-      return `rgb(${clamp(r + (255 - r) * factor)}, ${clamp(g + (255 - g) * factor)}, ${clamp(b + (255 - b) * factor)})`;
-    }
-    const f = 1 + factor;
-    return `rgb(${clamp(r * f)}, ${clamp(g * f)}, ${clamp(b * f)})`;
-  }
-
   function rgba(hex, alpha) {
     const [r, g, b] = hexToRgb(hex);
     return `rgba(${r},${g},${b},${alpha})`;
@@ -50,17 +42,19 @@
     return {
       isDark,
       bg,
-      surface: cssVar("--surface", isDark ? "#171C28" : "#FFFFFF"),
-      ink: cssVar("--ink", isDark ? "#F5F5F7" : "#1D1D1F"),
-      ink2: cssVar("--ink-2", isDark ? "#A1A1A6" : "#515154"),
-      ink3: cssVar("--ink-3", isDark ? "#6E6E73" : "#86868B"),
+      surface: cssVar("--surface-strong", isDark ? "#19202F" : "#FFFFFF"),
+      surfaceSubtle: cssVar("--surface-subtle", isDark ? "#0F141E" : "#F6F8FC"),
+      ink: cssVar("--ink", isDark ? "#F1F5F9" : "#111827"),
+      ink2: cssVar("--ink-2", isDark ? "#A6B4C8" : "#475569"),
+      ink3: cssVar("--ink-3", isDark ? "#7B89A0" : "#64748B"),
       accent: cssVar("--accent", isDark ? "#2997FF" : "#0071E3"),
-      green: cssVar("--green", isDark ? "#30D158" : "#10B981"),
-      amber: cssVar("--amber", isDark ? "#FF9F0A" : "#D97706"),
-      red: cssVar("--red", isDark ? "#FF453A" : "#E11D48"),
-      teal: cssVar("--teal", isDark ? "#38BDF8" : "#0EA5E9"),
+      green: cssVar("--green", isDark ? "#34D399" : "#10B981"),
+      amber: cssVar("--amber", isDark ? "#FBBF24" : "#D97706"),
+      red: cssVar("--red", isDark ? "#F87171" : "#DC2626"),
+      teal: cssVar("--teal", isDark ? "#2DD4BF" : "#0D9488"),
       purple: cssVar("--purple", isDark ? "#A78BFA" : "#6366F1"),
-      grid: cssVar("--chart-grid", isDark ? "rgba(255,255,255,0.09)" : "rgba(15,23,42,0.08)")
+      border: cssVar("--border-strong", isDark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.14)"),
+      grid: cssVar("--chart-grid", isDark ? "rgba(255,255,255,0.10)" : "rgba(15,23,42,0.08)")
     };
   }
 
@@ -69,1144 +63,1245 @@
       (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
 
-  function setupCanvas(canvas) {
-    const rect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : canvas.getBoundingClientRect();
-    const w = Math.max(260, Math.floor(rect.width || 520));
-    const h = Math.max(220, Math.floor(rect.height || 340));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = w + "px";
-      canvas.style.height = h + "px";
-    }
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, w, h };
+  function hasECharts() {
+    return typeof global.echarts !== "undefined" && typeof global.echarts.init === "function";
   }
 
-  function project3D(x, y, z, yaw, pitch, scale, cx, cy) {
-    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const x1 = x * cyaw - y * syaw;
-    const y1 = x * syaw + y * cyaw;      // y1 越大表示越靠近屏幕前景
-    const y2 = y1 * sp - z * cp;
-    const camDepth = -y1 * cp - z * sp;  // 相机距离：越大越远，越小越近
-    const persp = 1 / (1 + camDepth * 0.06);
+  function ensureHost(el) {
+    if (!el) return null;
+    if (el.tagName && el.tagName.toLowerCase() === "canvas") {
+      return el.parentElement || el;
+    }
+    return el;
+  }
+
+  function baseTooltipStyle(th) {
     return {
-      sx: cx + x1 * scale * persp,
-      sy: cy + y2 * scale * persp,
-      depth: camDepth,
-      y1
+      backgroundColor: th.isDark ? "rgba(17, 23, 36, 0.94)" : "rgba(255, 255, 255, 0.96)",
+      borderColor: th.border,
+      borderWidth: 1,
+      padding: [10, 14],
+      textStyle: {
+        color: th.ink,
+        fontFamily: FONT_STD,
+        fontSize: 12.5
+      },
+      extraCssText: "border-radius: 10px; box-shadow: 0 12px 32px rgba(15,23,42,0.18); backdrop-filter: blur(12px);"
     };
   }
 
-  function heatColor(t) {
-    // 0 -> emerald, 0.35 -> sky blue, 0.68 -> amber, 1.0 -> crimson
-    const stops = [
-      [0.0, [16, 185, 129]],
-      [0.33, [14, 165, 233]],
-      [0.66, [245, 158, 11]],
-      [1.0, [244, 63, 94]]
-    ];
-    const v = Math.max(0, Math.min(1, t));
-    for (let i = 0; i < stops.length - 1; i++) {
-      const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
-      if (v <= t1) {
-        const u = (v - t0) / Math.max(t1 - t0, 1e-6);
-        const r = Math.round(c0[0] + (c1[0] - c0[0]) * u);
-        const g = Math.round(c0[1] + (c1[1] - c0[1]) * u);
-        const b = Math.round(c0[2] + (c1[2] - c0[2]) * u);
-        return `rgb(${r},${g},${b})`;
-      }
-    }
-    return "rgb(244,63,94)";
-  }
-
-  function pointInPoly(px, py, pts) {
-    let inside = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const xi = pts[i].sx, yi = pts[i].sy, xj = pts[j].sx, yj = pts[j].sy;
-      const hit = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi);
-      if (hit) inside = !inside;
-    }
-    return inside;
-  }
-
-  function attachOrbitHandlers(canvas, state, onChange) {
-    let dragging = false, lastX = 0, lastY = 0;
-    const onDown = (e) => {
-      dragging = true;
-      state.vx = 0; state.vy = 0;
-      lastX = e.clientX; lastY = e.clientY;
-      canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
-      canvas.style.cursor = "grabbing";
-    };
-    const onMove = (e) => {
-      const rect = canvas.getBoundingClientRect();
-      state.mx = e.clientX - rect.left;
-      state.my = e.clientY - rect.top;
-      state.clientX = e.clientX;
-      state.clientY = e.clientY;
-      if (dragging) {
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
-        lastX = e.clientX; lastY = e.clientY;
-        state.yaw += dx * 0.0085;
-        state.pitch = Math.max(0.22, Math.min(1.18, state.pitch + dy * 0.0065));
-        state.vx = dx * 0.0085;
-        state.vy = dy * 0.0065;
-        onChange();
-      } else {
-        onChange();
+  function saveImageToolbox(th, filename) {
+    return {
+      right: 12,
+      top: 6,
+      itemSize: 14,
+      iconStyle: {
+        borderColor: th.ink3
+      },
+      emphasis: {
+        iconStyle: {
+          borderColor: th.accent
+        }
+      },
+      feature: {
+        saveAsImage: {
+          title: "导出 3x 高清科研图",
+          name: filename,
+          pixelRatio: 3,
+          backgroundColor: th.surface
+        }
       }
     };
-    const onUp = (e) => {
-      if (!dragging) return;
-      dragging = false;
-      canvas.releasePointerCapture && canvas.releasePointerCapture(e.pointerId);
-      canvas.style.cursor = "grab";
+  }
+
+  function initChartInstance(el) {
+    const host = ensureHost(el);
+    if (!host || !hasECharts()) return null;
+    const existing = global.echarts.getInstanceByDom(host);
+    if (existing) existing.dispose();
+    const chart = global.echarts.init(host, null, { renderer: "canvas" });
+    return { host, chart };
+  }
+
+  function attachResize(host, chart) {
+    let timer = null;
+    const doResize = () => {
+      if (!chart || chart.isDisposed()) return;
+      if (host.clientWidth > 20 && host.clientHeight > 20) {
+        chart.resize();
+      }
     };
-    const onLeave = () => {
-      state.mx = -9999; state.my = -9999;
-      onChange();
+    const ro = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(doResize, 40);
+    });
+    ro.observe(host);
+    return {
+      resize: doResize,
+      disconnect: () => {
+        clearTimeout(timer);
+        ro.disconnect();
+      }
     };
-    canvas.style.cursor = "grab";
-    canvas.addEventListener("pointerdown", onDown);
-    canvas.addEventListener("pointermove", onMove);
-    canvas.addEventListener("pointerup", onUp);
-    canvas.addEventListener("pointercancel", onUp);
-    canvas.addEventListener("pointerleave", onLeave);
-    return () => {
-      canvas.removeEventListener("pointerdown", onDown);
-      canvas.removeEventListener("pointermove", onMove);
-      canvas.removeEventListener("pointerup", onUp);
-      canvas.removeEventListener("pointercancel", onUp);
-      canvas.removeEventListener("pointerleave", onLeave);
-    };
+  }
+
+  function renderFallbackNotice(el, title) {
+    const host = ensureHost(el);
+    if (!host) return { update() {}, setTheme() {}, setMode() {}, setAutoSpin() {}, resetView() {}, resize() {}, destroy() {} };
+    host.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-size:13px;padding:18px;text-align:center;">正在加载专业 WebGL 渲染引擎（${title}）… 请确认 vendor/echarts.min.js 与 vendor/echarts-gl.min.js 可访问。</div>`;
+    return { update() {}, setTheme() {}, setMode() {}, setAutoSpin() {}, resetView() {}, resize() {}, destroy() {} };
+  }
+
+  // Catmull-Rom 1D 插值（带边界自然延拓，用于高质量科研 3D 曲面加密）
+  function catmullRom1D(arr, t) {
+    const n = arr.length;
+    if (n <= 1) return arr[0] || 0;
+    const x = Math.max(0, Math.min(n - 1, t));
+    const i = Math.min(n - 2, Math.floor(x));
+    const u = x - i;
+    const p0 = i > 0 ? arr[i - 1] : (2 * arr[0] - arr[1]);
+    const p1 = arr[i];
+    const p2 = arr[i + 1];
+    const p3 = i + 2 < n ? arr[i + 2] : (2 * arr[n - 1] - arr[n - 2]);
+    const u2 = u * u, u3 = u2 * u;
+    return 0.5 * (
+      (2 * p1) +
+      (-p0 + p2) * u +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * u3
+    );
+  }
+
+  function bicubicSample(grid, uNorm, vNorm) {
+    const ny = grid.length;
+    const nx = grid[0].length;
+    const yPos = uNorm * (ny - 1);
+    const xPos = vNorm * (nx - 1);
+    const rowInterp = [];
+    for (let r = 0; r < ny; r++) {
+      rowInterp.push(catmullRom1D(grid[r], xPos));
+    }
+    return Math.max(0, catmullRom1D(rowInterp, yPos));
   }
 
   // =========================================================================
-  // 1. 3D 立体柱状图 (Bar3D)
+  // 1. 3D 立体柱状图 (ECharts-GL bar3D · 物理倒角 + 柔和阴影 + 零标签遮挡)
   // =========================================================================
-  function mountBar3D(canvas, data, opts = {}) {
-    const defYaw = -0.62, defPitch = 0.50;
-    const st = { yaw: defYaw, pitch: defPitch, vx: 0, vy: 0, mx: -9999, my: -9999, clientX: 0, clientY: 0, prog: isReducedMotion() ? 1 : 0, autoSpin: false, dead: false };
+  function mountBar3D(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "3D 立体柱状图");
+    const { host, chart } = inst;
     let curData = data;
-    let rafId = null;
+    let autoSpin = false;
+    const defView = { alpha: 24, beta: 34, distance: 205 };
 
-    function draw() {
-      if (st.dead) return;
-      const { ctx, w, h } = setupCanvas(canvas);
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
-
       const xCats = curData.x_categories || [];
       const yCats = curData.y_categories || [];
       const mat = curData.matrix || [];
-      const nx = xCats.length, ny = yCats.length;
-      const palette = [th.accent, th.green, th.amber];
+      const seriesColors = th.isDark
+        ? ["#38BDF8", "#10B981", "#F59E0B"]
+        : ["#2563EB", "#059669", "#D97706"];
 
-      const scale = Math.min(w, h) * (w < 460 ? 0.112 : 0.130);
-      const cx = w * 0.50;
-      const cy = h * 0.64;
-      const P = (x, y, z) => project3D(x, y, z, st.yaw, st.pitch, scale, cx, cy);
-
-      const xSpan = (nx - 1) * 0.55;
-      const ySpan = (ny - 1) * 0.62;
-      const zMax = 2.45;
-
-      // 3D Floor Plate
-      const f0 = P(-xSpan - 0.65, -ySpan - 0.65, 0);
-      const f1 = P(xSpan + 0.65, -ySpan - 0.65, 0);
-      const f2 = P(xSpan + 0.65, ySpan + 0.65, 0);
-      const f3 = P(-xSpan - 0.65, ySpan + 0.65, 0);
-      ctx.beginPath();
-      ctx.moveTo(f0.sx, f0.sy); ctx.lineTo(f1.sx, f1.sy); ctx.lineTo(f2.sx, f2.sy); ctx.lineTo(f3.sx, f3.sy);
-      ctx.closePath();
-      ctx.fillStyle = th.isDark ? "rgba(255,255,255,0.035)" : "rgba(15,23,42,0.03)";
-      ctx.fill();
-      ctx.strokeStyle = th.grid;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Floor grid + Z reference ticks (0, 25, 50, 75, 100%)
-      for (let t = 0; t <= 4; t++) {
-        const z = (t / 4) * zMax;
-        const a = P(-xSpan - 0.65, -ySpan - 0.65, z);
-        const b = P(xSpan + 0.65, -ySpan - 0.65, z);
-        const c = P(-xSpan - 0.65, ySpan + 0.65, z);
-        ctx.beginPath();
-        ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy);
-        ctx.moveTo(a.sx, a.sy); ctx.lineTo(c.sx, c.sy);
-        ctx.strokeStyle = th.grid;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-
-        ctx.fillStyle = th.ink3;
-        ctx.font = `10.5px ${FONT_STD}`;
-        ctx.textAlign = "right";
-        ctx.fillText(`${t * 25}%`, a.sx - 6, a.sy + 3);
-      }
-
-      // Build bars & sort strictly back-to-front by base-plane camera depth (farthest first)
-      const easeProg = 1 - Math.pow(1 - st.prog, 3);
-      const bw = 0.34, bd = 0.34;
-      const bars = mat.map(([xi, yi, val]) => {
-        const gx = (xi - (nx - 1) / 2) * 1.10;
-        const gy = (yi - (ny - 1) / 2) * 1.24;
-        const gz = Math.max(0.06, (val / 100) * zMax * easeProg);
-        const baseC = P(gx, gy, 0);
-        return { xi, yi, val, gx, gy, gz, depth: baseC.depth, color: palette[yi % palette.length] };
-      });
-      bars.sort((a, b) => b.depth - a.depth);
-
-      let hovered = null;
-      for (const bar of bars) {
-        const { gx, gy, gz, color } = bar;
-        const hx = bw / 2, hy = bd / 2;
-        const b0 = P(gx - hx, gy - hy, 0), b1 = P(gx + hx, gy - hy, 0), b2 = P(gx + hx, gy + hy, 0), b3 = P(gx - hx, gy + hy, 0);
-        const t0 = P(gx - hx, gy - hy, gz), t1 = P(gx + hx, gy - hy, gz), t2 = P(gx + hx, gy + hy, gz), t3 = P(gx - hx, gy + hy, gz);
-
-        const sideFaces = [
-          { pts: [b0, b1, t1, t0], shade: -0.22, kind: "side" },
-          { pts: [b1, b2, t2, t1], shade: -0.34, kind: "side" },
-          { pts: [b2, b3, t3, t2], shade: -0.14, kind: "side" },
-          { pts: [b3, b0, t0, t3], shade: -0.28, kind: "side" }
-        ];
-        sideFaces.forEach((fc) => {
-          fc.depth = fc.pts.reduce((a, p) => a + p.depth, 0) / 4;
-        });
-        sideFaces.sort((a, b) => b.depth - a.depth);
-        const faces = sideFaces.concat([{ pts: [t0, t1, t2, t3], shade: 0.18, kind: "top", depth: -999 }]);
-
-        const isHit = faces.some((fc) => pointInPoly(st.mx, st.my, fc.pts));
-        if (isHit) hovered = bar;
-
-        for (const fc of faces) {
-          ctx.beginPath();
-          fc.pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.sx, pt.sy) : ctx.lineTo(pt.sx, pt.sy)));
-          ctx.closePath();
-          const boost = isHit ? 0.18 : 0;
-          ctx.fillStyle = shadeColor(color, fc.shade + boost);
-          ctx.fill();
-          ctx.strokeStyle = fc.kind === "top"
-            ? (th.isDark ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.65)")
-            : (th.isDark ? "rgba(0,0,0,0.28)" : "rgba(15,23,42,0.12)");
-          ctx.lineWidth = fc.kind === "top" ? 1 : 0.7;
-          ctx.stroke();
-        }
-
-        // Top value label on high bars or hovered bar
-        if (bar.xi === 4 || bar.xi === 1 || isHit) {
-          const topC = P(gx, gy, gz + 0.14);
-          ctx.fillStyle = isHit ? th.ink : th.ink2;
-          ctx.font = `${isHit ? "600 11px" : "500 9.5px"} ${FONT_STD}`;
-          ctx.textAlign = "center";
-          ctx.fillText(`${bar.val.toFixed(1)}%`, topC.sx, topC.sy);
-        }
-      }
-
-      // X axis labels
-      ctx.font = `11px ${FONT_STD}`;
-      ctx.fillStyle = th.ink2;
-      ctx.textAlign = "center";
-      xCats.forEach((lbl, xi) => {
-        const gx = (xi - (nx - 1) / 2) * 1.10;
-        const p = P(gx, ySpan + 0.96, 0);
-        ctx.fillText(lbl, p.sx, p.sy + 4);
+      // 拆分为 3 个独立 bar3D 系列，支持图例点击显隐与高对比色彩区分
+      const series = yCats.map((yName, yi) => {
+        const pts = mat
+          .filter((item) => item[1] === yi)
+          .map(([xi, yIdx, val]) => ({
+            value: [xi, yIdx, Number(val)],
+            itemStyle: { color: seriesColors[yi % seriesColors.length] }
+          }));
+        return {
+          name: yName,
+          type: "bar3D",
+          data: pts,
+          shading: "lambert",
+          bevelSize: 0.28,
+          bevelSmoothness: 3,
+          barSize: [12, 12],
+          itemStyle: {
+            color: seriesColors[yi % seriesColors.length],
+            opacity: 0.96
+          },
+          label: { show: false },
+          emphasis: {
+            label: {
+              show: true,
+              distance: 4,
+              formatter: (p) => `${Number(p.value[2]).toFixed(2)}%`,
+              textStyle: {
+                fontSize: 12.5,
+                fontWeight: 700,
+                fontFamily: FONT_STD,
+                color: th.ink,
+                backgroundColor: th.isDark ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)",
+                borderColor: seriesColors[yi % seriesColors.length],
+                borderWidth: 1,
+                borderRadius: 6,
+                padding: [3, 7]
+              }
+            },
+            itemStyle: {
+              color: seriesColors[yi % seriesColors.length],
+              opacity: 1
+            }
+          }
+        };
       });
 
-      // Legend (Top Left)
-      let lx = 14, ly = 18;
-      yCats.forEach((lbl, yi) => {
-        ctx.fillStyle = palette[yi % palette.length];
-        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx, ly - 8, 10, 10, 3) : ctx.fillRect(lx, ly - 8, 10, 10); ctx.fill();
-        ctx.fillStyle = th.ink2;
-        ctx.font = `11.5px ${FONT_STD}`;
-        ctx.textAlign = "left";
-        ctx.fillText(lbl, lx + 15, ly + 1);
-        lx += ctx.measureText(lbl).width + 32;
-      });
-
-      if (opts.onHover) {
-        if (hovered) {
-          opts.onHover({
-            title: `${xCats[hovered.xi]} · ${yCats[hovered.yi]}`,
-            lines: [
-              { label: "实测净省点数率", value: `${hovered.val.toFixed(2)}%` },
-              { label: "约束条件", value: "δ = 2.0% 留出期" }
-            ]
-          }, st.clientX, st.clientY);
-        } else if (st.mx > -999) {
-          opts.onHover(null);
-        }
-      }
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        animationDurationUpdate: 450,
+        toolbox: saveImageToolbox(th, "GridLoss_3D_降频策略净省率矩阵"),
+        legend: {
+          top: 8,
+          left: 14,
+          itemWidth: 12,
+          itemHeight: 12,
+          itemGap: 18,
+          icon: "roundRect",
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 12, fontWeight: 500 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          formatter: (params) => {
+            const v = params.value || [0, 0, 0];
+            const xName = xCats[v[0]] || "";
+            const yName = yCats[v[1]] || params.seriesName || "";
+            const e8Row = mat.find((m) => m[0] === 0 && m[1] === v[1]);
+            const gain = e8Row ? (Number(v[2]) - Number(e8Row[2])) : 0;
+            const gainStr = v[0] === 0
+              ? "对比基准"
+              : `${gain >= 0 ? "+" : ""}${gain.toFixed(2)} pp`;
+            return [
+              `<div style="font-weight:700;margin-bottom:5px;">${xName} · ${yName}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>实测净省点数率</span><strong style="font-variant-numeric:tabular-nums;color:${params.color};">${Number(v[2]).toFixed(2)}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>较原研究 E8 增益</span><strong style="font-variant-numeric:tabular-nums;">${gainStr}</strong></div>`,
+              `<div style="margin-top:4px;font-size:11px;color:${th.ink3};">约束口径：δ = 2.0% 留出期全量实测</div>`
+            ].join("");
+          }
+        }),
+        xAxis3D: {
+          type: "category",
+          name: "",
+          data: xCats,
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11, interval: 0, margin: 14 },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        yAxis3D: {
+          type: "category",
+          name: "",
+          data: yCats,
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 10.5, interval: 0, margin: 12 },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        zAxis3D: {
+          type: "value",
+          name: "净省率 (%)",
+          min: 0,
+          max: 100,
+          interval: 25,
+          nameGap: 30,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 },
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 12, formatter: (v) => (v === 0 ? "" : `${v}%`) },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        grid3D: {
+          top: 24,
+          bottom: 10,
+          boxWidth: 130,
+          boxDepth: 66,
+          boxHeight: 68,
+          environment: "none",
+          axisPointer: {
+            show: true,
+            lineStyle: { color: th.accent, width: 1.2 }
+          },
+          light: {
+            main: {
+              intensity: th.isDark ? 1.05 : 1.00,
+              shadow: true,
+              shadowQuality: "high",
+              alpha: 42,
+              beta: 35
+            },
+            ambient: {
+              intensity: th.isDark ? 0.36 : 0.46
+            }
+          },
+          viewControl: {
+            projection: "perspective",
+            alpha: defView.alpha,
+            beta: defView.beta,
+            distance: 230,
+            minDistance: 125,
+            maxDistance: 360,
+            minAlpha: 8,
+            maxAlpha: 72,
+            center: [0, -4, 0],
+            autoRotate: autoSpin,
+            autoRotateSpeed: 9,
+            autoRotateAfterStill: 1.5,
+            damping: 0.84
+          }
+        },
+        series
+      };
     }
 
-    function tick() {
-      if (st.dead) return;
-      let dirty = false;
-      if (st.prog < 1) {
-        st.prog = Math.min(1, st.prog + 0.045);
-        dirty = true;
-      }
-      if (st.autoSpin) {
-        st.yaw += 0.0055;
-        dirty = true;
-      } else if (Math.abs(st.vx) > 0.0004 || Math.abs(st.vy) > 0.0004) {
-        st.yaw += st.vx;
-        st.pitch = Math.max(0.22, Math.min(1.18, st.pitch + st.vy));
-        st.vx *= 0.91;
-        st.vy *= 0.91;
-        dirty = true;
-      }
-      if (dirty) draw();
-      rafId = requestAnimationFrame(tick);
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
     }
 
-    const unbind = attachOrbitHandlers(canvas, st, draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
-    rafId = requestAnimationFrame(tick);
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nd) { curData = nd; st.prog = isReducedMotion() ? 1 : 0; draw(); },
-      setTheme() { draw(); },
-      setAutoSpin(on) { st.autoSpin = Boolean(on); },
-      resetView() { st.yaw = defYaw; st.pitch = defPitch; st.vx = 0; st.vy = 0; draw(); },
-      destroy() { st.dead = true; cancelAnimationFrame(rafId); unbind(); ro.disconnect(); }
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      setAutoSpin(on) {
+        autoSpin = Boolean(on);
+        chart.setOption({ grid3D: { viewControl: { autoRotate: autoSpin } } });
+      },
+      resetView() {
+        chart.setOption({
+          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: 230, center: [0, -4, 0] } }
+        });
+      },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 2. 3D 立体挤压饼图 (Pie3D) — 真实侧面弧壁 + 点击/悬停径向弹簧弹射
+  // 2. 3D 立体环饼图 (ECharts-GL parametric surface · 纤薄精密倒角环盘 + 全息底环 + 中心 KPI)
   // =========================================================================
-  function mountPie3D(canvas, data, opts = {}) {
-    const defYaw = -0.35, defTilt = 0.56;
-    const st = { yaw: defYaw, pitch: defTilt, vx: 0, vy: 0, mx: -9999, my: -9999, clientX: 0, clientY: 0, mode: "mode_a", prog: isReducedMotion() ? 1 : 0, hoverIdx: -1, explodes: [], autoSpin: false, dead: false };
+  function mountPie3D(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "3D 立体环饼图");
+    const { host, chart } = inst;
     let curData = data;
-    let rafId = null;
+    let mode = "mode_a";
+    let autoSpin = false;
+    const defView = { alpha: 27, beta: -18, distance: 126 };
 
-    function getSlices() {
-      const raw = (st.mode === "legacy" && curData.legacy_e8_slices) ? curData.legacy_e8_slices : (curData.slices || []);
-      return raw.filter((s) => s.value > 0);
+    function signedPow(val, exp) {
+      return val === 0 ? 0 : (val > 0 ? 1 : -1) * Math.pow(Math.abs(val), exp);
     }
 
-    function draw() {
-      if (st.dead) return;
-      const { ctx, w, h } = setupCanvas(canvas);
+    // 构造无缝闭合的纤薄超椭圆倒角 3D 环形扇区（杜绝厚轮胎感与切片条纹）
+    function makeBeveledSectorEquation(startRad, endRad, rIn, rOut, height, radialOffset, zBase) {
+      const rMid = (rIn + rOut) * 0.5;
+      const halfW = (rOut - rIn) * 0.5;
+      const halfH = height * 0.5;
+      const zCenter = (zBase || 0) + halfH;
+      const midAngle = (startRad + endRad) * 0.5;
+      const dx = Math.cos(midAngle) * radialOffset;
+      const dy = Math.sin(midAngle) * radialOffset;
+      const eps = 0.004;
+      const stepsU = Math.max(28, Math.ceil((endRad - startRad) / (Math.PI / 56)));
+      const stepU = (endRad - startRad) / stepsU;
+
+      return {
+        u: { min: startRad - eps, max: endRad + eps, step: stepU },
+        v: { min: -Math.PI, max: Math.PI, step: Math.PI / 20 },
+        x(u, v) {
+          if (u <= startRad - eps * 0.5) return Math.cos(startRad) * rMid + dx;
+          if (u >= endRad + eps * 0.5) return Math.cos(endRad) * rMid + dx;
+          const uc = Math.max(startRad, Math.min(endRad, u));
+          const r = rMid + halfW * signedPow(Math.cos(v), 0.28);
+          return Math.cos(uc) * r + dx;
+        },
+        y(u, v) {
+          if (u <= startRad - eps * 0.5) return Math.sin(startRad) * rMid + dy;
+          if (u >= endRad + eps * 0.5) return Math.sin(endRad) * rMid + dy;
+          const uc = Math.max(startRad, Math.min(endRad, u));
+          const r = rMid + halfW * signedPow(Math.cos(v), 0.28);
+          return Math.sin(uc) * r + dy;
+        },
+        z(u, v) {
+          if (u <= startRad - eps * 0.5 || u >= endRad + eps * 0.5) return zCenter;
+          return zCenter + halfH * signedPow(Math.sin(v), 0.28);
+        }
+      };
+    }
+
+    // 底部极细全息投影底座圆环，增加 3D 悬浮科技质感
+    function makeHaloRingEquation(rIn, rOut, zLevel) {
+      const rMid = (rIn + rOut) * 0.5;
+      const halfW = (rOut - rIn) * 0.5;
+      return {
+        u: { min: 0, max: Math.PI * 2, step: Math.PI / 48 },
+        v: { min: -1, max: 1, step: 1 },
+        x: (u, v) => Math.cos(u) * (rMid + halfW * v),
+        y: (u, v) => Math.sin(u) * (rMid + halfW * v),
+        z: () => zLevel
+      };
+    }
+
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
+      const isLegacy = mode === "legacy";
+      const rawSlices = (isLegacy && curData.legacy_e8_slices) ? curData.legacy_e8_slices : (curData.slices || []);
+      const slices = rawSlices.filter((s) => Number(s.value) > 0).map((s, idx) => {
+        // 升级为高级低饱和科研配色，替换刺眼荧光色
+        let col = s.color;
+        if (!isLegacy) {
+          col = idx === 0
+            ? (th.isDark ? "#0EA5E9" : "#0284C7")
+            : (th.isDark ? "#F59E0B" : "#EA580C");
+        } else {
+          col = idx === 0
+            ? (th.isDark ? "#10B981" : "#059669")
+            : (th.isDark ? "#F43F5E" : "#DC2626");
+        }
+        return Object.assign({}, s, { color: col });
+      });
+      const zeroSlices = rawSlices.filter((s) => Number(s.value) <= 0);
+      const total = slices.reduce((a, s) => a + Number(s.value), 0) || 100;
 
-      const slices = getSlices();
-      const total = slices.reduce((a, s) => a + s.value, 0) || 100;
-      while (st.explodes.length < slices.length) st.explodes.push(0);
+      const gap = slices.length > 1 ? 0.055 : 0;
+      let cursor = Math.PI * 0.12;
+      const series = [];
 
-      const rx = Math.min(w * 0.30, h * 0.36);
-      const tilt = Math.max(0.36, Math.min(0.78, st.pitch));
-      const ry = rx * tilt;
-      const depth = Math.max(20, rx * 0.24);
-      const cx = w * 0.48;
-      const cy = h * 0.48;
-      const sweep = Math.PI * 2 * (1 - Math.pow(1 - st.prog, 3));
-
-      let curAng = st.yaw;
-      const arcs = slices.map((s, idx) => {
-        const a0 = curAng;
-        const span = (s.value / total) * sweep;
-        const a1 = a0 + span;
-        curAng = a1;
-        const mid = (a0 + a1) / 2;
-        return { idx, s, a0, a1, mid, expl: st.explodes[idx] || 0 };
+      // 1) 悬浮全息基座细环（外圈 + 内圈）
+      series.push({
+        name: "_halo_outer",
+        type: "surface",
+        parametric: true,
+        silent: true,
+        wireframe: { show: false },
+        shading: "color",
+        itemStyle: {
+          color: th.isDark ? "rgba(56, 189, 248, 0.22)" : "rgba(2, 132, 199, 0.14)"
+        },
+        parametricEquation: makeHaloRingEquation(1.13, 1.17, -0.06)
+      });
+      series.push({
+        name: "_halo_inner",
+        type: "surface",
+        parametric: true,
+        silent: true,
+        wireframe: { show: false },
+        shading: "color",
+        itemStyle: {
+          color: th.isDark ? "rgba(148, 163, 184, 0.16)" : "rgba(15, 23, 42, 0.07)"
+        },
+        parametricEquation: makeHaloRingEquation(0.46, 0.49, -0.05)
       });
 
-      // Hit test against top ellipse
-      let hitIdx = -1;
-      for (const a of arcs) {
-        const ox = Math.cos(a.mid) * a.expl;
-        const oy = Math.sin(a.mid) * a.expl * tilt;
-        const dx = (st.mx - (cx + ox)) / rx;
-        const dy = (st.my - (cy + oy)) / ry;
-        if (dx * dx + dy * dy <= 1.02) {
-          let ang = Math.atan2(dy, dx);
-          // normalize ang into [a.a0, a.a0 + 2pi)
-          while (ang < a.a0) ang += Math.PI * 2;
-          while (ang >= a.a0 + Math.PI * 2) ang -= Math.PI * 2;
-          if (ang <= a.a1) hitIdx = a.idx;
-        }
-      }
-      st.hoverIdx = hitIdx;
+      // 2) 主体 3D 纤薄精密倒角环盘扇区
+      slices.forEach((s, idx) => {
+        const ratio = Number(s.value) / total;
+        const span = ratio * Math.PI * 2;
+        const startRad = cursor + gap * 0.5;
+        const endRad = cursor + Math.max(span - gap * 0.5, 0.08);
+        cursor += span;
 
-      // Soft ambient drop shadow beneath 3D pie
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + depth + 12, rx * 0.96, ry * 0.94, 0, 0, Math.PI * 2);
-      ctx.fillStyle = th.isDark ? "rgba(0,0,0,0.45)" : "rgba(15,23,42,0.12)";
-      ctx.fill();
-      ctx.restore();
+        const isHighlight = idx === 1;
+        const h = isHighlight ? 0.26 : 0.18;
+        const offset = isHighlight ? 0.09 : 0.0;
+        const zBase = isHighlight ? 0.02 : 0.0;
 
-      // Draw extruded 3D side walls in small angular strips sorted back-to-front
-      const strips = [];
-      for (const a of arcs) {
-        const ox = Math.cos(a.mid) * a.expl;
-        const oy = Math.sin(a.mid) * a.expl * tilt;
-        const steps = Math.max(8, Math.ceil((a.a1 - a.a0) / 0.06));
-        for (let k = 0; k < steps; k++) {
-          const t0 = a.a0 + (a.a1 - a.a0) * (k / steps);
-          const t1 = a.a0 + (a.a1 - a.a0) * ((k + 1) / steps);
-          const tm = (t0 + t1) / 2;
-          strips.push({
-            sinDepth: Math.sin(tm),
-            t0, t1, tm, ox, oy, color: a.s.color, hover: a.idx === hitIdx
-          });
-        }
-      }
-      strips.sort((a, b) => a.sinDepth - b.sinDepth);
-
-      for (const sp of strips) {
-        if (sp.sinDepth < -0.15) continue; // hidden back curve
-        const x0 = cx + sp.ox + Math.cos(sp.t0) * rx, y0 = cy + sp.oy + Math.sin(sp.t0) * ry;
-        const x1 = cx + sp.ox + Math.cos(sp.t1) * rx, y1 = cy + sp.oy + Math.sin(sp.t1) * ry;
-        const light = -0.32 + 0.20 * Math.cos(sp.tm - 0.8) + (sp.hover ? 0.12 : 0);
-        ctx.beginPath();
-        ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
-        ctx.lineTo(x1, y1 + depth); ctx.lineTo(x0, y0 + depth);
-        ctx.closePath();
-        ctx.fillStyle = shadeColor(sp.color, light);
-        ctx.fill();
-      }
-
-      // Draw top faces + inner cut walls
-      const sortedTops = arcs.slice().sort((a, b) => Math.sin(a.mid) - Math.sin(b.mid));
-      for (const a of sortedTops) {
-        const ox = Math.cos(a.mid) * a.expl;
-        const oy = Math.sin(a.mid) * a.expl * tilt;
-        const isH = a.idx === hitIdx;
-
-        // Cut walls if exploded
-        if (a.expl > 0.5) {
-          [a.a0, a.a1].forEach((edgeAng) => {
-            const ex = cx + ox + Math.cos(edgeAng) * rx;
-            const ey = cy + oy + Math.sin(edgeAng) * ry;
-            ctx.beginPath();
-            ctx.moveTo(cx + ox, cy + oy);
-            ctx.lineTo(ex, ey);
-            ctx.lineTo(ex, ey + depth);
-            ctx.lineTo(cx + ox, cy + oy + depth);
-            ctx.closePath();
-            ctx.fillStyle = shadeColor(a.s.color, -0.35);
-            ctx.fill();
-          });
-        }
-
-        // Top glossy sector
-        ctx.beginPath();
-        ctx.moveTo(cx + ox, cy + oy);
-        ctx.ellipse(cx + ox, cy + oy, rx, ry, 0, a.a0, a.a1);
-        ctx.closePath();
-        const grad = ctx.createRadialGradient(cx + ox - rx * 0.25, cy + oy - ry * 0.25, 8, cx + ox, cy + oy, rx * 1.1);
-        grad.addColorStop(0, shadeColor(a.s.color, isH ? 0.34 : 0.22));
-        grad.addColorStop(1, shadeColor(a.s.color, isH ? 0.05 : -0.08));
-        ctx.fillStyle = grad;
-        ctx.fill();
-        ctx.strokeStyle = th.isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.85)";
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        // Percentage badge on slice
-        const lx = cx + ox + Math.cos(a.mid) * rx * 0.62;
-        const ly = cy + oy + Math.sin(a.mid) * ry * 0.62;
-        ctx.fillStyle = "#FFFFFF";
-        ctx.font = `600 12px ${FONT_STD}`;
-        ctx.textAlign = "center";
-        ctx.fillText(`${a.s.value.toFixed(2)}%`, lx, ly + 4);
-      }
-
-      // Bottom clean legend (auto-wrap for narrow mobile/split screens)
-      ctx.font = `11px ${FONT_STD}`;
-      const rows = [];
-      let curRow = [], curW = 0;
-      slices.forEach((s) => {
-        const label = `${s.name} (${s.value}%)`;
-        const iw = ctx.measureText(label).width + 26;
-        if (curRow.length && curW + iw > w - 20) { rows.push({ items: curRow, width: curW }); curRow = []; curW = 0; }
-        curRow.push({ s, label, iw });
-        curW += iw;
-      });
-      if (curRow.length) rows.push({ items: curRow, width: curW });
-      rows.forEach((row, rIdx) => {
-        const ly = h - 12 - (rows.length - 1 - rIdx) * 18;
-        let lx = Math.max(12, (w - row.width) * 0.5);
-        row.items.forEach(({ s, label, iw }) => {
-          ctx.fillStyle = s.color;
-          ctx.beginPath(); ctx.arc(lx + 5, ly - 3.5, 4.2, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = th.ink2;
-          ctx.textAlign = "left";
-          ctx.fillText(label, lx + 13, ly);
-          lx += iw;
+        series.push({
+          name: `${s.name} (${Number(s.value).toFixed(2)}%)`,
+          type: "surface",
+          parametric: true,
+          wireframe: { show: false },
+          shading: "lambert",
+          itemStyle: {
+            color: s.color,
+            opacity: 0.96
+          },
+          parametricEquation: makeBeveledSectorEquation(startRad, endRad, 0.56, 1.06, h, offset, zBase)
         });
       });
 
-      if (opts.onHover) {
-        if (hitIdx >= 0) {
-          const sl = slices[hitIdx];
-          opts.onHover({
-            title: st.mode === "mode_a" ? "Mode A-60 精确日界分流" : "原研究 E8 盲回退结构",
-            lines: [
-              { label: sl.name, value: `${sl.value.toFixed(2)}%` },
-              { label: "实测样本量", value: "69,257 光伏产消户-日" }
-            ]
-          }, st.clientX, st.clientY);
-        } else if (st.mx > -999) {
-          opts.onHover(null);
-        }
-      }
+      const heroSlice = isLegacy ? (slices[1] || slices[0]) : slices[0];
+      const subSlice = isLegacy ? slices[0] : (slices[1] || null);
+      const heroVal = heroSlice ? `${Number(heroSlice.value).toFixed(2)}%` : "";
+      const heroSub = isLegacy ? "原 E8 全天盲回退占比（含大量云遮误触发）" : "粗档直接放行 · 白天云遮误触发 0.00%";
+      const heroColor = isLegacy ? (th.isDark ? "#FB7185" : "#DC2626") : (th.isDark ? "#38BDF8" : "#0284C7");
+      const subVal = subSlice ? `${Number(subSlice.value).toFixed(2)}%` : "";
+      const subLabel = isLegacy ? "原 E8 粗档放行占比" : "精准日界触发 15min 补发";
+      const subColor = subSlice ? subSlice.color : th.amber;
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, `GridLoss_3D_分流结构_${mode}`),
+        title: [
+          {
+            text: heroVal,
+            subtext: heroSub,
+            left: 18,
+            top: 10,
+            itemGap: 4,
+            textStyle: {
+              color: heroColor,
+              fontFamily: FONT_STD,
+              fontSize: 28,
+              fontWeight: 700
+            },
+            subtextStyle: {
+              color: th.ink2,
+              fontFamily: FONT_STD,
+              fontSize: 11.5,
+              fontWeight: 500
+            }
+          },
+          {
+            text: subVal,
+            subtext: subLabel,
+            right: 48,
+            top: 12,
+            textAlign: "right",
+            itemGap: 4,
+            textStyle: {
+              color: subColor,
+              fontFamily: FONT_STD,
+              fontSize: 20,
+              fontWeight: 700
+            },
+            subtextStyle: {
+              color: th.ink3,
+              fontFamily: FONT_STD,
+              fontSize: 11
+            }
+          }
+        ],
+        legend: {
+          bottom: 10,
+          left: "center",
+          itemWidth: 11,
+          itemHeight: 11,
+          itemGap: 20,
+          icon: "circle",
+          data: slices.map((s) => `${s.name} (${Number(s.value).toFixed(2)}%)`),
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 500 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          formatter: (params) => {
+            const matched = slices.find((s) => `${s.name} (${Number(s.value).toFixed(2)}%)` === params.seriesName);
+            if (!matched) return "";
+            return [
+              `<div style="font-weight:700;margin-bottom:4px;">${isLegacy ? "原研究 E8 盲回退结构" : "Mode A-60 精确日界分流"}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>${matched.name}</span><strong style="color:${matched.color};font-variant-numeric:tabular-nums;">${Number(matched.value).toFixed(2)}%</strong></div>`,
+              `<div style="margin-top:4px;font-size:11px;color:${th.ink3};">实测样本量：69,257 中国光伏产消户-日</div>`
+            ].join("");
+          }
+        }),
+        xAxis3D: { min: -1.35, max: 1.35 },
+        yAxis3D: { min: -1.35, max: 1.35 },
+        zAxis3D: { min: -0.15, max: 0.9 },
+        grid3D: {
+          show: false,
+          top: 52,
+          bottom: 42,
+          boxWidth: 106,
+          boxDepth: 106,
+          boxHeight: 34,
+          environment: "none",
+          light: {
+            main: {
+              intensity: th.isDark ? 1.08 : 0.98,
+              shadow: true,
+              shadowQuality: "high",
+              alpha: 42,
+              beta: 34
+            },
+            ambient: {
+              intensity: th.isDark ? 0.36 : 0.48
+            }
+          },
+          viewControl: {
+            projection: "perspective",
+            alpha: defView.alpha,
+            beta: defView.beta,
+            distance: 140,
+            minDistance: 95,
+            maxDistance: 230,
+            minAlpha: 12,
+            maxAlpha: 68,
+            center: [0, -10, 0],
+            autoRotate: autoSpin,
+            autoRotateSpeed: 10,
+            damping: 0.86
+          }
+        },
+        series
+      };
     }
 
-    function tick() {
-      if (st.dead) return;
-      let dirty = false;
-      if (st.prog < 1) { st.prog = Math.min(1, st.prog + 0.05); dirty = true; }
-      if (st.autoSpin) { st.yaw += 0.006; dirty = true; }
-      else if (Math.abs(st.vx) > 0.0004 || Math.abs(st.vy) > 0.0004) {
-        st.yaw += st.vx;
-        st.pitch = Math.max(0.36, Math.min(0.78, st.pitch + st.vy));
-        st.vx *= 0.91; st.vy *= 0.91;
-        dirty = true;
-      }
-      for (let i = 0; i < st.explodes.length; i++) {
-        const target = (i === st.hoverIdx) ? 14 : (i === 1 ? 6 : 0);
-        const diff = target - st.explodes[i];
-        if (Math.abs(diff) > 0.15) {
-          st.explodes[i] += diff * (isReducedMotion() ? 1 : 0.22);
-          dirty = true;
-        }
-      }
-      if (dirty) draw();
-      rafId = requestAnimationFrame(tick);
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
     }
 
-    const unbind = attachOrbitHandlers(canvas, st, draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
-    rafId = requestAnimationFrame(tick);
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nd) { curData = nd; st.prog = isReducedMotion() ? 1 : 0; draw(); },
-      setMode(m) { st.mode = m; st.prog = isReducedMotion() ? 1 : 0.25; draw(); },
-      setTheme() { draw(); },
-      setAutoSpin(on) { st.autoSpin = Boolean(on); },
-      resetView() { st.yaw = defYaw; st.pitch = defTilt; st.vx = 0; st.vy = 0; draw(); },
-      destroy() { st.dead = true; cancelAnimationFrame(rafId); unbind(); ro.disconnect(); }
+      update(nd) { curData = nd; apply(true); },
+      setMode(m) { mode = m; apply(true); },
+      setTheme() { apply(true); },
+      setAutoSpin(on) {
+        autoSpin = Boolean(on);
+        chart.setOption({ grid3D: { viewControl: { autoRotate: autoSpin } } });
+      },
+      resetView() {
+        chart.setOption({
+          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: 140, center: [0, -10, 0] } }
+        });
+      },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 3. 3D 立体误差地形曲面图 (Surface3D)
+  // 3. 3D 立体误差地形曲面图 (ECharts-GL surface · 双三次平滑加密 + 峰值红宝石标注)
   // =========================================================================
-  function mountSurface3D(canvas, data, opts = {}) {
-    const defYaw = -0.68, defPitch = 0.52;
-    const st = { yaw: defYaw, pitch: defPitch, vx: 0, vy: 0, mx: -9999, my: -9999, clientX: 0, clientY: 0, prog: isReducedMotion() ? 1 : 0, autoSpin: false, dead: false };
+  function mountSurface3D(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "3D 立体误差曲面图");
+    const { host, chart } = inst;
     let curData = data;
-    let rafId = null;
+    let autoSpin = false;
+    const defView = { alpha: 24, beta: 38, distance: 258 };
 
-    function sampleBilinear(grid, u, v) {
-      const ny = grid.length, nx = grid[0].length;
-      const fy = u * (ny - 1), fx = v * (nx - 1);
-      const y0 = Math.floor(fy), y1 = Math.min(ny - 1, y0 + 1);
-      const x0 = Math.floor(fx), x1 = Math.min(nx - 1, x0 + 1);
-      const ty = fy - y0, tx = fx - x0;
-      const a = grid[y0][x0] * (1 - tx) + grid[y0][x1] * tx;
-      const b = grid[y1][x0] * (1 - tx) + grid[y1][x1] * tx;
-      return a * (1 - ty) + b * ty;
-    }
-
-    function draw() {
-      if (st.dead) return;
-      const { ctx, w, h } = setupCanvas(canvas);
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
-
       const grid = curData.grid || [[1, 2], [3, 4]];
       const xInts = curData.x_intervals_min || [30, 60, 120, 240];
       const yGrps = curData.y_groups || [];
-      let maxVal = 0, peakRow = grid.length - 1, peakCol = grid[0].length - 1;
+      const ny = grid.length;
+      const nx = grid[0].length;
+
+      let maxVal = 0, peakRow = ny - 1, peakCol = nx - 1;
       grid.forEach((row, ri) => row.forEach((v, ci) => {
         if (v > maxVal) { maxVal = v; peakRow = ri; peakCol = ci; }
       }));
-      maxVal = Math.max(maxVal, 1);
+      const zCeil = Math.ceil(maxVal / 4) * 4;
 
-      const scale = Math.min(w, h) * (w < 460 ? 0.122 : 0.140);
-      const cx = w * 0.50;
-      const cy = h * 0.64;
-      const P = (x, y, z) => project3D(x, y, z, st.yaw, st.pitch, scale, cx, cy);
-      const zScale = 2.35 / maxVal * (1 - Math.pow(1 - st.prog, 3));
-
-      // Floor plane
-      const b0 = P(-2.2, -2.0, 0), b1 = P(2.2, -2.0, 0), b2 = P(2.2, 2.0, 0), b3 = P(-2.2, 2.0, 0);
-      ctx.beginPath();
-      ctx.moveTo(b0.sx, b0.sy); ctx.lineTo(b1.sx, b1.sy); ctx.lineTo(b2.sx, b2.sy); ctx.lineTo(b3.sx, b3.sy);
-      ctx.closePath();
-      ctx.fillStyle = th.isDark ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.025)";
-      ctx.fill();
-      ctx.strokeStyle = th.grid;
-      ctx.stroke();
-
-      // Z-Axis vertical height scale (0% / 4% / 8% / 12% / 16%) with back reference planes
-      const zTicks = [0, 4, 8, 12, 16];
-      const zAxisBase = P(-2.2, -2.0, 0);
-      const zAxisTop = P(-2.2, -2.0, 16.5 * zScale);
-      ctx.beginPath();
-      ctx.moveTo(zAxisBase.sx, zAxisBase.sy);
-      ctx.lineTo(zAxisTop.sx, zAxisTop.sy);
-      ctx.strokeStyle = th.ink3;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      zTicks.forEach((zv) => {
-        const zp = P(-2.2, -2.0, zv * zScale);
-        const zpX = P(2.2, -2.0, zv * zScale);
-        const zpY = P(-2.2, 2.0, zv * zScale);
-        ctx.beginPath();
-        ctx.moveTo(zp.sx, zp.sy); ctx.lineTo(zpX.sx, zpX.sy);
-        ctx.moveTo(zp.sx, zp.sy); ctx.lineTo(zpY.sx, zpY.sy);
-        ctx.strokeStyle = th.grid;
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        ctx.fillStyle = th.ink2;
-        ctx.font = `10.5px ${FONT_STD}`;
-        ctx.textAlign = "right";
-        ctx.fillText(`${zv}%`, zp.sx - 6, zp.sy + 3.5);
-      });
-
-      // Subdivide mesh to 14 x 11 smooth surface quads
-      const N = 14, M = 11;
-      const quads = [];
-      for (let i = 0; i < N; i++) {
-        for (let j = 0; j < M; j++) {
-          const u0 = i / N, u1 = (i + 1) / N;
-          const v0 = j / M, v1 = (j + 1) / M;
-          const x0 = -2.0 + v0 * 4.0, x1 = -2.0 + v1 * 4.0;
-          const y0 = -1.8 + u0 * 3.6, y1 = -1.8 + u1 * 3.6;
-          const z00 = sampleBilinear(grid, u0, v0);
-          const z10 = sampleBilinear(grid, u0, v1);
-          const z11 = sampleBilinear(grid, u1, v1);
-          const z01 = sampleBilinear(grid, u1, v0);
-          const p00 = P(x0, y0, z00 * zScale);
-          const p10 = P(x1, y0, z10 * zScale);
-          const p11 = P(x1, y1, z11 * zScale);
-          const p01 = P(x0, y1, z01 * zScale);
-          const zAvg = (z00 + z10 + z11 + z01) * 0.25;
-          const depth = (p00.depth + p10.depth + p11.depth + p01.depth) * 0.25;
-          const yi = Math.min(yGrps.length - 1, Math.round(((u0 + u1) * 0.5) * (yGrps.length - 1)));
-          const xi = Math.min(xInts.length - 1, Math.round(((v0 + v1) * 0.5) * (xInts.length - 1)));
-          quads.push({ pts: [p00, p10, p11, p01], zAvg, depth, yi, xi });
+      // 双三次加密为 45 × 55 平滑三维曲面，消除锯齿马赛克
+      const xSteps = 44;
+      const ySteps = 54;
+      const surfacePts = [];
+      for (let yi = 0; yi <= ySteps; yi++) {
+        const uNorm = yi / ySteps;
+        const yCoord = uNorm * (ny - 1);
+        for (let xi = 0; xi <= xSteps; xi++) {
+          const vNorm = xi / xSteps;
+          const xCoord = vNorm * (nx - 1);
+          const zVal = bicubicSample(grid, uNorm, vNorm);
+          surfacePts.push([Number(xCoord.toFixed(4)), Number(yCoord.toFixed(4)), Number(zVal.toFixed(3))]);
         }
       }
-      quads.sort((a, b) => b.depth - a.depth);
 
-      let hovered = null;
-      for (const q of quads) {
-        const hit = pointInPoly(st.mx, st.my, q.pts);
-        if (hit) hovered = q;
-        ctx.beginPath();
-        q.pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy)));
-        ctx.closePath();
-        const col = heatColor(q.zAvg / maxVal);
-        ctx.fillStyle = hit ? shadeColor(col, 0.25) : col;
-        ctx.globalAlpha = hit ? 0.98 : 0.88;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = th.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.52)";
-        ctx.lineWidth = hit ? 1.3 : 0.65;
-        ctx.stroke();
-      }
-
-      // Peak height flag pin at actual global maximum grid coordinate
-      const peakX = -2.0 + (peakCol / Math.max(grid[0].length - 1, 1)) * 4.0;
-      const peakY = -1.8 + (peakRow / Math.max(grid.length - 1, 1)) * 3.6;
-      const peakP = P(peakX, peakY, maxVal * zScale);
-      const flagTop = P(peakX, peakY, (maxVal + 2.6) * zScale);
-      ctx.beginPath();
-      ctx.moveTo(peakP.sx, peakP.sy);
-      ctx.lineTo(flagTop.sx, flagTop.sy);
-      ctx.strokeStyle = th.red;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(peakP.sx, peakP.sy, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = th.red;
-      ctx.fill();
-      const peakLabel = `峰值 ${maxVal.toFixed(2)}%`;
-      ctx.font = `600 11px ${FONT_STD}`;
-      const plW = ctx.measureText(peakLabel).width + 14;
-      const plX = Math.min(w - plW - 8, Math.max(8, flagTop.sx - plW * 0.5));
-      const plY = Math.max(26, flagTop.sy - 20);
-      ctx.fillStyle = th.red;
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(plX, plY, plW, 20, 6) : ctx.fillRect(plX, plY, plW, 20);
-      ctx.fill();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.textAlign = "center";
-      ctx.fillText(peakLabel, plX + plW * 0.5, plY + 13.5);
-
-      // Axis captions pushed outward so they never overlap the 3D surface peaks
-      ctx.font = `10.5px ${FONT_STD}`;
-      ctx.fillStyle = th.ink2;
-      ctx.textAlign = "center";
-      xInts.forEach((iv, k) => {
-        const vx = -2.0 + (k / (xInts.length - 1)) * 4.0;
-        const p = P(vx, 2.32, 0);
-        ctx.fillText(`${iv}m`, p.sx, p.sy + 4);
-      });
-      ctx.textAlign = "left";
-      [0, 2, 5].forEach((idx) => {
-        if (!yGrps[idx]) return;
-        const vy = -1.8 + (idx / (yGrps.length - 1)) * 3.6;
-        const p = P(2.55, vy, 0);
-        ctx.fillText(yGrps[idx], Math.min(w - 58, p.sx + 4), p.sy + 3);
-      });
-
-      // Colorbar legend top-right
-      const cbW = 110, cbH = 7, cbX = w - cbW - 16, cbY = 14;
-      const gBar = ctx.createLinearGradient(cbX, 0, cbX + cbW, 0);
-      gBar.addColorStop(0, "#10B981"); gBar.addColorStop(0.35, "#0EA5E9");
-      gBar.addColorStop(0.7, "#F59E0B"); gBar.addColorStop(1, "#F43F5E");
-      ctx.fillStyle = gBar;
-      ctx.fillRect(cbX, cbY, cbW, cbH);
-      ctx.fillStyle = th.ink3;
-      ctx.font = `10px ${FONT_STD}`;
-      ctx.textAlign = "left"; ctx.fillText("0.4%", cbX, cbY + 19);
-      ctx.textAlign = "right"; ctx.fillText(`${maxVal.toFixed(1)}%`, cbX + cbW, cbY + 19);
-
-      if (opts.onHover) {
-        if (hovered) {
-          const exact = grid[hovered.yi][hovered.xi];
-          opts.onHover({
-            title: `${yGrps[hovered.yi]} · ${xInts[hovered.xi]} min`,
-            lines: [
-              { label: "实测复合梯形 P95 误差", value: `${exact.toFixed(3)}%` },
-              { label: "曲面插值高度", value: `${hovered.zAvg.toFixed(2)}%` }
-            ]
-          }, st.clientX, st.clientY);
-        } else if (st.mx > -999) {
-          opts.onHover(null);
+      // 原始 6 × 4 实测采样锚点（悬停可精准读出表 6-1 原值）
+      const anchorPts = [];
+      for (let ri = 0; ri < ny; ri++) {
+        for (let ci = 0; ci < nx; ci++) {
+          anchorPts.push({
+            value: [ci, ri, Number(grid[ri][ci])],
+            isPeak: ri === peakRow && ci === peakCol
+          });
         }
       }
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_3D_误差地形曲面"),
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          formatter: (params) => {
+            const v = params.value || [0, 0, 0];
+            const xi = Math.max(0, Math.min(nx - 1, Math.round(v[0])));
+            const yi = Math.max(0, Math.min(ny - 1, Math.round(v[1])));
+            const exact = grid[yi][xi];
+            return [
+              `<div style="font-weight:700;margin-bottom:5px;">${yGrps[yi] || ""} · ${xInts[xi]} min 档</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>实测复合梯形 P95 误差</span><strong style="color:${th.red};font-variant-numeric:tabular-nums;">${Number(exact).toFixed(3)}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:2px;"><span>曲面插值高度</span><strong style="font-variant-numeric:tabular-nums;">${Number(v[2]).toFixed(2)}%</strong></div>`
+            ].join("");
+          }
+        }),
+        visualMap: {
+          show: true,
+          dimension: 2,
+          min: 0.3,
+          max: Math.max(maxVal, 16),
+          calculable: false,
+          orient: "horizontal",
+          left: 16,
+          top: 8,
+          itemWidth: 11,
+          itemHeight: 118,
+          text: [`${maxVal.toFixed(1)}%`, "0.4%"],
+          textStyle: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5 },
+          inRange: {
+            color: ["#10B981", "#06B6D4", "#3B82F6", "#F59E0B", "#F97316", "#E11D48"]
+          }
+        },
+        xAxis3D: {
+          type: "value",
+          name: "",
+          min: 0,
+          max: nx - 1,
+          interval: 1,
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 11,
+            margin: 16,
+            formatter: (val) => {
+              const i = Math.round(val);
+              return xInts[i] !== undefined ? `${xInts[i]}m` : "";
+            }
+          },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        yAxis3D: {
+          type: "value",
+          name: "",
+          min: 0,
+          max: ny - 1,
+          interval: 1,
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            margin: 16,
+            formatter: (val) => {
+              const i = Math.round(val);
+              return yGrps[i] || "";
+            }
+          },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        zAxis3D: {
+          type: "value",
+          name: "P95 误差 (%)",
+          min: 0,
+          max: Math.max(zCeil, 16),
+          interval: 4,
+          nameGap: 32,
+          nameTextStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, fontWeight: 600 },
+          axisLine: { lineStyle: { color: th.border, width: 1.2 } },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, margin: 16, formatter: (v) => (v === 0 ? "" : `${v}%`) },
+          splitLine: { lineStyle: { color: th.grid } }
+        },
+        grid3D: {
+          top: 10,
+          bottom: 16,
+          boxWidth: 102,
+          boxDepth: 116,
+          boxHeight: 68,
+          environment: "none",
+          axisPointer: {
+            show: true,
+            lineStyle: { color: th.accent, width: 1.1 }
+          },
+          light: {
+            main: {
+              intensity: th.isDark ? 1.12 : 1.05,
+              shadow: true,
+              shadowQuality: "high",
+              alpha: 44,
+              beta: 36
+            },
+            ambient: {
+              intensity: th.isDark ? 0.42 : 0.56
+            }
+          },
+          viewControl: {
+            projection: "perspective",
+            alpha: defView.alpha,
+            beta: defView.beta,
+            distance: defView.distance,
+            minDistance: 130,
+            maxDistance: 360,
+            minAlpha: 10,
+            maxAlpha: 72,
+            center: [0, -2, 0],
+            autoRotate: autoSpin,
+            autoRotateSpeed: 8,
+            damping: 0.85
+          }
+        },
+        series: [
+          {
+            name: "复合梯形 P95 误差曲面",
+            type: "surface",
+            shading: "lambert",
+            data: surfacePts,
+            dataShape: [ySteps + 1, xSteps + 1],
+            wireframe: {
+              show: true,
+              lineStyle: {
+                color: th.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.34)",
+                width: 0.65
+              }
+            },
+            itemStyle: { opacity: 0.95 }
+          },
+          {
+            name: "实测网格锚点",
+            type: "scatter3D",
+            symbol: "circle",
+            symbolSize: (val, params) => (params && params.data && params.data.isPeak ? 12 : 5),
+            data: anchorPts.map((pt) => ({
+              value: pt.value,
+              isPeak: pt.isPeak,
+              itemStyle: pt.isPeak
+                ? { color: "#E11D48", borderColor: "#FFFFFF", borderWidth: 2 }
+                : { color: th.isDark ? "rgba(255,255,255,0.75)" : "rgba(15,23,42,0.45)", opacity: 0.8 },
+              label: pt.isPeak
+                ? {
+                    show: true,
+                    position: "top",
+                    distance: 8,
+                    formatter: `峰值 ${maxVal.toFixed(2)}%`,
+                    textStyle: {
+                      color: "#FFFFFF",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      fontFamily: FONT_STD,
+                      backgroundColor: "#E11D48",
+                      borderColor: "#FFFFFF",
+                      borderWidth: 1,
+                      borderRadius: 6,
+                      padding: [4, 8]
+                    }
+                  }
+                : { show: false }
+            }))
+          }
+        ]
+      };
     }
 
-    function tick() {
-      if (st.dead) return;
-      let dirty = false;
-      if (st.prog < 1) { st.prog = Math.min(1, st.prog + 0.045); dirty = true; }
-      if (st.autoSpin) { st.yaw += 0.005; dirty = true; }
-      else if (Math.abs(st.vx) > 0.0004 || Math.abs(st.vy) > 0.0004) {
-        st.yaw += st.vx;
-        st.pitch = Math.max(0.24, Math.min(1.16, st.pitch + st.vy));
-        st.vx *= 0.91; st.vy *= 0.91;
-        dirty = true;
-      }
-      if (dirty) draw();
-      rafId = requestAnimationFrame(tick);
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
     }
 
-    const unbind = attachOrbitHandlers(canvas, st, draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
-    rafId = requestAnimationFrame(tick);
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nd) { curData = nd; st.prog = isReducedMotion() ? 1 : 0; draw(); },
-      setTheme() { draw(); },
-      setAutoSpin(on) { st.autoSpin = Boolean(on); },
-      resetView() { st.yaw = defYaw; st.pitch = defPitch; st.vx = 0; st.vy = 0; draw(); },
-      destroy() { st.dead = true; cancelAnimationFrame(rafId); unbind(); ro.disconnect(); }
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      setAutoSpin(on) {
+        autoSpin = Boolean(on);
+        chart.setOption({ grid3D: { viewControl: { autoRotate: autoSpin } } });
+      },
+      resetView() {
+        chart.setOption({
+          grid3D: { viewControl: { alpha: defView.alpha, beta: defView.beta, distance: 140, center: [0, -10, 0] } }
+        });
+      },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 4. 多系列平滑折线图 (MultiLine)
+  // 4. 多系列平滑交互折线图 (ECharts 5 · 渐变柔光 + 完整刻度零裁切)
   // =========================================================================
-  function mountMultiLine(canvas, data, opts = {}) {
+  function mountMultiLine(el, data) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "多系列折线图");
+    const { host, chart } = inst;
     let curData = data;
-    let mx = -9999, clientX = 0, clientY = 0;
 
-    function draw() {
-      const { ctx, w, h } = setupCanvas(canvas);
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
-
       const labels = curData.x_labels || [];
       const series = curData.series || [];
-      if (!labels.length || !series.length) return;
-      const palette = [th.accent, th.green, th.amber];
+      const palette = th.isDark
+        ? ["#38BDF8", "#34D399", "#FBBF24"]
+        : ["#0071E3", "#10B981", "#E67E22"];
 
-      const padL = 48, padR = 20, padT = 34, padB = 34;
-      const pw = w - padL - padR, ph = h - padT - padB;
-      let maxV = 0;
-      series.forEach((s) => s.values.forEach((v) => { if (v > maxV) maxV = v; }));
-      maxV = Math.max(maxV * 1.15, 0.5);
-
-      const xOf = (i) => padL + (i / Math.max(labels.length - 1, 1)) * pw;
-      const yOf = (v) => padT + ph - (v / maxV) * ph;
-
-      // Grid lines
-      for (let k = 0; k <= 4; k++) {
-        const v = (k / 4) * maxV;
-        const y = yOf(v);
-        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
-        ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.stroke();
-        ctx.fillStyle = th.ink3;
-        ctx.font = `10.5px ${FONT_STD}`;
-        ctx.textAlign = "right";
-        ctx.fillText(v.toFixed(2) + "%", padL - 7, y + 3.5);
-      }
-
-      // X labels
-      ctx.fillStyle = th.ink2;
-      ctx.font = `11px ${FONT_STD}`;
-      ctx.textAlign = "center";
-      labels.forEach((lbl, i) => ctx.fillText(lbl, xOf(i), h - 12));
-
-      // Hover nearest index
-      let hoverI = -1;
-      if (mx >= padL - 12 && mx <= w - padR + 12) {
-        let best = 1e9;
-        labels.forEach((_, i) => {
-          const d = Math.abs(mx - xOf(i));
-          if (d < best) { best = d; hoverI = i; }
-        });
-      }
-
-      // Series lines + soft gradient fill
-      series.forEach((s, si) => {
-        const col = palette[si % palette.length];
-        const pts = s.values.map((v, i) => ({ x: xOf(i), y: yOf(v) }));
-
-        // Gradient fill
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, padT + ph);
-        pts.forEach((p) => ctx.lineTo(p.x, p.y));
-        ctx.lineTo(pts[pts.length - 1].x, padT + ph);
-        ctx.closePath();
-        const g = ctx.createLinearGradient(0, padT, 0, padT + ph);
-        g.addColorStop(0, rgba(col, th.isDark ? 0.22 : 0.16));
-        g.addColorStop(1, rgba(col, 0.0));
-        ctx.fillStyle = g;
-        ctx.fill();
-
-        // Stroke
-        ctx.beginPath();
-        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 2.2;
-        ctx.lineJoin = "round";
-        ctx.stroke();
-
-        // Points
-        pts.forEach((p, i) => {
-          const isH = i === hoverI;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, isH ? 5.2 : 3.2, 0, Math.PI * 2);
-          ctx.fillStyle = isH ? col : th.surface;
-          ctx.fill();
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        });
-      });
-
-      // Crosshair
-      if (hoverI >= 0) {
-        const hx = xOf(hoverI);
-        ctx.beginPath(); ctx.setLineDash([4, 4]);
-        ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + ph);
-        ctx.strokeStyle = th.ink3; ctx.lineWidth = 1; ctx.stroke();
-        ctx.setLineDash([]);
-        if (opts.onHover) {
-          opts.onHover({
-            title: `多日滑动核算窗口：${labels[hoverI]}`,
-            lines: series.map((s) => ({ label: s.name, value: `${s.values[hoverI].toFixed(4)}%` }))
-          }, clientX, clientY);
-        }
-      } else if (opts.onHover && mx > -999) {
-        opts.onHover(null);
-      }
-
-      // Legend top-right
-      let lx = padL;
-      series.forEach((s, si) => {
-        const col = palette[si % palette.length];
-        ctx.fillStyle = col;
-        ctx.fillRect(lx, 12, 12, 3);
-        ctx.fillStyle = th.ink2;
-        ctx.font = `11px ${FONT_STD}`;
-        ctx.textAlign = "left";
-        ctx.fillText(s.name, lx + 17, 17);
-        lx += ctx.measureText(s.name).width + 36;
-      });
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_跨日Telescoping衰减曲线"),
+        color: palette,
+        legend: {
+          top: 8,
+          left: 14,
+          icon: "roundRect",
+          itemWidth: 14,
+          itemHeight: 4,
+          itemGap: 18,
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 12 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          trigger: "axis",
+          axisPointer: {
+            type: "line",
+            lineStyle: { color: th.ink3, width: 1.2, type: "dashed" }
+          },
+          formatter: (items) => {
+            if (!items || !items.length) return "";
+            const title = `多日滑动核算窗口：${items[0].axisValue}`;
+            const rows = items.map((it) => (
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:3px;">` +
+              `<span>${it.marker}${it.seriesName}</span>` +
+              `<strong style="font-variant-numeric:tabular-nums;">${Number(it.value).toFixed(4)}%</strong></div>`
+            )).join("");
+            return `<div style="font-weight:700;margin-bottom:4px;">${title}</div>${rows}`;
+          }
+        }),
+        grid: {
+          top: 46,
+          left: 56,
+          right: 28,
+          bottom: 34
+        },
+        xAxis: {
+          type: "category",
+          boundaryGap: false,
+          data: labels,
+          axisLine: { lineStyle: { color: th.border } },
+          axisTick: { show: false },
+          axisLabel: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5, margin: 12 }
+        },
+        yAxis: {
+          type: "value",
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: {
+            color: th.ink3,
+            fontFamily: FONT_STD,
+            fontSize: 11,
+            formatter: (v) => `${Number(v).toFixed(2)}%`
+          }
+        },
+        series: series.map((s, si) => {
+          const col = palette[si % palette.length];
+          return {
+            name: s.name,
+            type: "line",
+            smooth: 0.28,
+            symbol: "circle",
+            symbolSize: 7,
+            showSymbol: true,
+            data: s.values,
+            lineStyle: { width: 2.6, color: col },
+            itemStyle: { color: col, borderColor: th.surface, borderWidth: 2 },
+            areaStyle: {
+              color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: rgba(col, th.isDark ? 0.26 : 0.18) },
+                { offset: 1, color: rgba(col, 0.0) }
+              ])
+            },
+            emphasis: { focus: "series" }
+          };
+        })
+      };
     }
 
-    const onMove = (e) => {
-      const r = canvas.getBoundingClientRect();
-      mx = e.clientX - r.left; clientX = e.clientX; clientY = e.clientY; draw();
-    };
-    const onLeave = () => { mx = -9999; draw(); opts.onHover && opts.onHover(null); };
-    canvas.addEventListener("pointermove", onMove);
-    canvas.addEventListener("pointerleave", onLeave);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nd) { curData = nd; draw(); },
-      setTheme() { draw(); },
-      destroy() { canvas.removeEventListener("pointermove", onMove); canvas.removeEventListener("pointerleave", onLeave); ro.disconnect(); }
+      update(nd) { curData = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 5. 15 台区静态 vs 动态覆盖对比柱状图 (AreaCoverage)
+  // 5. 15 台区静态 vs 动态覆盖对比柱状图 (ECharts 5)
   // =========================================================================
-  function mountAreaCoverage(canvas, rows, opts = {}) {
+  function mountAreaCoverage(el, rows) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "15 台区覆盖率跃迁图");
+    const { host, chart } = inst;
     let curRows = rows || [];
-    let mx = -9999, clientX = 0, clientY = 0;
 
-    function draw() {
-      const { ctx, w, h } = setupCanvas(canvas);
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
-      if (!curRows.length) return;
-
-      const padL = 44, padR = 16, padT = 32, padB = 34;
-      const pw = w - padL - padR, ph = h - padT - padB;
-      const yMin = 60, yMax = 102;
-      const yOf = (v) => padT + ph - ((Math.max(yMin, v) - yMin) / (yMax - yMin)) * ph;
-
-      // Grid
-      [60, 70, 80, 90, 100].forEach((v) => {
-        const y = yOf(v);
-        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
-        ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
-        ctx.fillText(v + "%", padL - 6, y + 3.5);
-      });
-
-      // 95% target dashed line
-      const y95 = yOf(95);
-      ctx.beginPath(); ctx.setLineDash([5, 4]);
-      ctx.moveTo(padL, y95); ctx.lineTo(w - padR, y95);
-      ctx.strokeStyle = th.amber; ctx.lineWidth = 1.2; ctx.stroke();
-      ctx.setLineDash([]);
-
-      const groupW = pw / curRows.length;
-      const barW = Math.max(4, Math.min(11, groupW * 0.34));
-      let hitRow = null;
-
-      curRows.forEach((row, i) => {
-        const gx = padL + i * groupW + groupW * 0.5;
-        const isH = Math.abs(mx - gx) <= groupW * 0.48;
-        if (isH) hitRow = row;
-
-        if (isH) {
-          ctx.fillStyle = rgba(th.accent, 0.08);
-          ctx.fillRect(padL + i * groupW, padT, groupW, ph);
-        }
-
-        // Static LOAO bar
-        const yS = yOf(row.static_cov);
-        ctx.fillStyle = row.static_cov < 90 ? th.red : rgba(th.ink3, 0.55);
-        ctx.fillRect(gx - barW - 1, yS, barW, padT + ph - yS);
-
-        // Dynamic Cold Start bar
-        const yD = yOf(row.dynamic_cov);
-        ctx.fillStyle = th.green;
-        ctx.fillRect(gx + 1, yD, barW, padT + ph - yD);
-
-        // X label
-        ctx.fillStyle = row.area === "T007" ? th.accent : th.ink3;
-        ctx.font = `${row.area === "T007" ? "600 " : ""}9.5px ${FONT_STD}`;
-        ctx.textAlign = "center";
-        ctx.fillText(row.area, gx, h - 12);
-      });
-
-      // Legend
-      ctx.fillStyle = rgba(th.ink3, 0.65); ctx.fillRect(padL, 11, 10, 8);
-      ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
-      ctx.fillText("静态固定阈值 (LOAO)", padL + 14, 19);
-      ctx.fillStyle = th.green; ctx.fillRect(padL + 140, 11, 10, 8);
-      ctx.fillStyle = th.ink2; ctx.fillText("户数自适配动态带", padL + 154, 19);
-      ctx.fillStyle = th.amber; ctx.fillRect(padL + 266, 14, 12, 2);
-      ctx.fillStyle = th.ink2; ctx.fillText("95% 达标线", padL + 282, 19);
-
-      if (opts.onHover) {
-        if (hitRow) {
-          opts.onHover({
-            title: `台区 ${hitRow.area}（中位户数 ${hitRow.nhh} 户）`,
-            lines: [
-              { label: "静态 LOAO 覆盖率", value: `${hitRow.static_cov}%` },
-              { label: "动态置信带覆盖率", value: `${hitRow.dynamic_cov}%` }
-            ]
-          }, clientX, clientY);
-        } else if (mx > -999) {
-          opts.onHover(null);
-        }
-      }
+      const areas = curRows.map((r) => r.area);
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, "GridLoss_15台区动态置信带覆盖率"),
+        legend: {
+          top: 8,
+          left: 14,
+          itemWidth: 11,
+          itemHeight: 11,
+          itemGap: 16,
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: (items) => {
+            if (!items || !items.length) return "";
+            const row = curRows[items[0].dataIndex];
+            return [
+              `<div style="font-weight:700;margin-bottom:4px;">台区 ${row.area}（中位户数 ${row.nhh} 户）</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>静态固定阈值 (LOAO)</span><strong style="font-variant-numeric:tabular-nums;color:${row.static_cov < 90 ? th.red : th.ink};">${row.static_cov}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:2px;"><span>户数自适配动态带</span><strong style="font-variant-numeric:tabular-nums;color:${th.green};">${row.dynamic_cov}%</strong></div>`
+            ].join("");
+          }
+        }),
+        grid: {
+          top: 44,
+          left: 48,
+          right: 22,
+          bottom: 32
+        },
+        xAxis: {
+          type: "category",
+          data: areas,
+          axisLine: { lineStyle: { color: th.border } },
+          axisTick: { show: false },
+          axisLabel: {
+            color: (val) => (val === "T007" ? th.accent : th.ink3),
+            fontWeight: (val) => (val === "T007" ? 700 : 400),
+            fontFamily: FONT_STD,
+            fontSize: 10.5,
+            interval: 0
+          }
+        },
+        yAxis: {
+          type: "value",
+          min: 60,
+          max: 100,
+          interval: 10,
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: { color: th.ink3, fontFamily: FONT_STD, fontSize: 10.5, formatter: "{value}%" }
+        },
+        series: [
+          {
+            name: "静态固定阈值 (LOAO)",
+            type: "bar",
+            barGap: "18%",
+            barMaxWidth: 12,
+            data: curRows.map((r) => ({
+              value: r.static_cov,
+              itemStyle: {
+                color: r.static_cov < 90 ? th.red : rgba(th.ink3, 0.55),
+                borderRadius: [4, 4, 0, 0]
+              }
+            }))
+          },
+          {
+            name: "户数自适配动态带",
+            type: "bar",
+            barMaxWidth: 12,
+            itemStyle: {
+              color: th.green,
+              borderRadius: [4, 4, 0, 0]
+            },
+            data: curRows.map((r) => r.dynamic_cov),
+            markLine: {
+              silent: true,
+              symbol: "none",
+              lineStyle: { color: th.amber, width: 1.4, type: "dashed" },
+              label: {
+                formatter: "95% 达标线",
+                position: "insideEndTop",
+                color: th.amber,
+                backgroundColor: th.isDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.92)",
+                borderRadius: 4,
+                padding: [2, 6],
+                fontFamily: FONT_STD,
+                fontSize: 10.5,
+                fontWeight: 600
+              },
+              data: [{ yAxis: 95 }]
+            }
+          }
+        ]
+      };
     }
 
-    const onMove = (e) => { const r = canvas.getBoundingClientRect(); mx = e.clientX - r.left; clientX = e.clientX; clientY = e.clientY; draw(); };
-    const onLeave = () => { mx = -9999; draw(); opts.onHover && opts.onHover(null); };
-    canvas.addEventListener("pointermove", onMove);
-    canvas.addEventListener("pointerleave", onLeave);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nr) { curRows = nr || []; draw(); },
-      setTheme() { draw(); },
-      destroy() { canvas.removeEventListener("pointermove", onMove); canvas.removeEventListener("pointerleave", onLeave); ro.disconnect(); }
+      update(nr) { curRows = nr || []; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 
   // =========================================================================
-  // 6. 日界半窗示波器 (Oscilloscope)
+  // 6. 日界半窗示波器 (ECharts 5 · 精确半窗高亮 + 滚轮缩放 + 3x 导出)
   // =========================================================================
-  function mountOscilloscope(canvas, simData, opts = {}) {
+  function mountOscilloscope(el, simData) {
+    const inst = initChartInstance(el);
+    if (!inst) return renderFallbackNotice(el, "日界半窗示波器");
+    const { host, chart } = inst;
     let cur = simData;
-    let mx = -9999, clientX = 0, clientY = 0;
 
-    function draw() {
-      const { ctx, w, h } = setupCanvas(canvas);
+    function buildOption() {
       const th = getThemeColors();
-      ctx.clearRect(0, 0, w, h);
-      if (!cur || !cur.series) return;
-
+      if (!cur || !cur.series) return {};
       const { t_ext, p_pos_ext, p_neg_ext, t_coarse, nodes_coarse } = cur.series;
       const hw = cur.half_window_h || 0.5;
-      const padL = 48, padR = 20, padT = 30, padB = 34;
-      const pw = w - padL - padR, ph = h - padT - padB;
-      const tMin = t_ext[0], tMax = t_ext[t_ext.length - 1];
-      let pMax = 0.5;
-      p_pos_ext.forEach((v) => { if (v > pMax) pMax = v; });
-      p_neg_ext.forEach((v) => { if (v > pMax) pMax = v; });
-      pMax *= 1.15;
+      const posPts = t_ext.map((t, i) => [t, p_pos_ext[i]]);
+      const negPts = t_ext.map((t, i) => [t, p_neg_ext[i]]);
+      const coarsePts = t_coarse.map((t, i) => [t, nodes_coarse[i]]);
+      const hasPV = p_neg_ext.some((v) => v > 0.01);
 
-      const xOf = (t) => padL + ((t - tMin) / (tMax - tMin)) * pw;
-      const yOf = (p) => padT + ph - (p / pMax) * ph;
-
-      // Highlight boundary half-windows [-hw, +hw] and [24-hw, 24+hw]
-      [0, 24].forEach((b) => {
-        const x0 = xOf(b - hw), x1 = xOf(b + hw);
-        ctx.fillStyle = rgba(th.amber, th.isDark ? 0.16 : 0.13);
-        ctx.fillRect(x0, padT, x1 - x0, ph);
-        const xb = xOf(b);
-        ctx.beginPath(); ctx.setLineDash([4, 4]);
-        ctx.moveTo(xb, padT); ctx.lineTo(xb, padT + ph);
-        ctx.strokeStyle = th.amber; ctx.lineWidth = 1.4; ctx.stroke();
-        ctx.setLineDash([]);
-      });
-
-      // Y grid
-      for (let k = 0; k <= 4; k++) {
-        const v = (k / 4) * pMax;
-        const y = yOf(v);
-        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
-        ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
-        ctx.fillText(v.toFixed(1) + " kW", padL - 6, y + 3.5);
-      }
-
-      // X ticks
-      ctx.fillStyle = th.ink2; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "center";
-      [0, 4, 8, 12, 16, 20, 24].forEach((hr) => ctx.fillText(`${hr}:00`, xOf(hr), h - 12));
-
-      // 15-min positive power area + line
-      ctx.beginPath();
-      ctx.moveTo(xOf(t_ext[0]), padT + ph);
-      t_ext.forEach((t, i) => ctx.lineTo(xOf(t), yOf(p_pos_ext[i])));
-      ctx.lineTo(xOf(t_ext[t_ext.length - 1]), padT + ph);
-      ctx.closePath();
-      const grad = ctx.createLinearGradient(0, padT, 0, padT + ph);
-      grad.addColorStop(0, rgba(th.accent, th.isDark ? 0.28 : 0.20));
-      grad.addColorStop(1, rgba(th.accent, 0.0));
-      ctx.fillStyle = grad; ctx.fill();
-
-      ctx.beginPath();
-      t_ext.forEach((t, i) => (i === 0 ? ctx.moveTo(xOf(t), yOf(p_pos_ext[i])) : ctx.lineTo(xOf(t), yOf(p_pos_ext[i]))));
-      ctx.strokeStyle = th.accent; ctx.lineWidth = 1.8; ctx.stroke();
-
-      // Reverse PV curve if non-zero
-      if (p_neg_ext.some((v) => v > 0.01)) {
-        ctx.beginPath(); ctx.setLineDash([4, 3]);
-        t_ext.forEach((t, i) => (i === 0 ? ctx.moveTo(xOf(t), yOf(p_neg_ext[i])) : ctx.lineTo(xOf(t), yOf(p_neg_ext[i]))));
-        ctx.strokeStyle = th.green; ctx.lineWidth = 1.6; ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // Coarse center-window nodes polyline
-      ctx.beginPath();
-      t_coarse.forEach((t, i) => (i === 0 ? ctx.moveTo(xOf(t), yOf(nodes_coarse[i])) : ctx.lineTo(xOf(t), yOf(nodes_coarse[i]))));
-      ctx.strokeStyle = th.red; ctx.lineWidth = 2; ctx.stroke();
-      t_coarse.forEach((t, i) => {
-        ctx.beginPath(); ctx.arc(xOf(t), yOf(nodes_coarse[i]), 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = th.surface; ctx.fill();
-        ctx.strokeStyle = th.red; ctx.lineWidth = 1.8; ctx.stroke();
-      });
-
-      // Legend
-      const leg = [
-        [th.accent, "15min 正向受电"],
-        [th.green, "15min 光伏上网"],
-        [th.red, `${cur.step_min}min 中心窗节点`],
-        [th.amber, `日界半窗 ±${hw}h`]
-      ];
-      let lx = padL;
-      leg.forEach(([c, name]) => {
-        ctx.fillStyle = c; ctx.fillRect(lx, 11, 10, 4);
-        ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
-        ctx.fillText(name, lx + 14, 16);
-        lx += ctx.measureText(name).width + 30;
-      });
-
-      // Hover cursor
-      if (mx >= padL && mx <= w - padR) {
-        const tHover = tMin + ((mx - padL) / pw) * (tMax - tMin);
-        let bestI = 0, bestD = 1e9;
-        t_ext.forEach((t, i) => { const d = Math.abs(t - tHover); if (d < bestD) { bestD = d; bestI = i; } });
-        const hx = xOf(t_ext[bestI]);
-        ctx.beginPath(); ctx.setLineDash([3, 3]);
-        ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + ph);
-        ctx.strokeStyle = th.ink3; ctx.stroke(); ctx.setLineDash([]);
-        if (opts.onHover) {
-          opts.onHover({
-            title: `时刻 t = ${t_ext[bestI].toFixed(2)} h`,
-            lines: [
-              { label: "15min 正向受电", value: `${p_pos_ext[bestI].toFixed(3)} kW` },
-              { label: "15min 光伏上网", value: `${p_neg_ext[bestI].toFixed(3)} kW` }
+      const series = [
+        {
+          name: "15min 正向受电",
+          type: "line",
+          showSymbol: false,
+          smooth: 0.12,
+          data: posPts,
+          lineStyle: { width: 2, color: th.accent },
+          itemStyle: { color: th.accent },
+          areaStyle: {
+            color: new global.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: rgba(th.accent, th.isDark ? 0.28 : 0.20) },
+              { offset: 1, color: rgba(th.accent, 0.0) }
+            ])
+          },
+          markArea: {
+            silent: true,
+            itemStyle: { color: rgba(th.amber, th.isDark ? 0.16 : 0.13) },
+            label: { show: true, position: "insideTop", color: th.amber, fontFamily: FONT_STD, fontSize: 10.5, fontWeight: 600 },
+            data: [
+              [{ name: `00:00 日界 ±${hw}h`, xAxis: -hw }, { xAxis: hw }],
+              [{ name: `24:00 日界 ±${hw}h`, xAxis: 24 - hw }, { xAxis: 24 + hw }]
             ]
-          }, clientX, clientY);
+          },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: th.amber, width: 1.4, type: "dashed" },
+            label: { show: false },
+            data: [{ xAxis: 0 }, { xAxis: 24 }]
+          }
+        },
+        {
+          name: `${cur.step_min}min 中心窗节点`,
+          type: "line",
+          symbol: "circle",
+          symbolSize: 7,
+          data: coarsePts,
+          lineStyle: { width: 2.2, color: th.red },
+          itemStyle: { color: th.surface, borderColor: th.red, borderWidth: 2 }
         }
-      } else if (opts.onHover && mx > -999) {
-        opts.onHover(null);
+      ];
+
+      if (hasPV) {
+        series.splice(1, 0, {
+          name: "15min 光伏上网",
+          type: "line",
+          showSymbol: false,
+          smooth: 0.15,
+          data: negPts,
+          lineStyle: { width: 1.8, color: th.green, type: "dashed" },
+          itemStyle: { color: th.green }
+        });
       }
+
+      return {
+        backgroundColor: "transparent",
+        animation: !isReducedMotion(),
+        toolbox: saveImageToolbox(th, `GridLoss_日界半窗示波器_${cur.step_min}min`),
+        legend: {
+          top: 8,
+          left: 14,
+          icon: "roundRect",
+          itemWidth: 14,
+          itemHeight: 4,
+          itemGap: 16,
+          textStyle: { color: th.ink2, fontFamily: FONT_STD, fontSize: 11.5 }
+        },
+        tooltip: Object.assign({}, baseTooltipStyle(th), {
+          trigger: "axis",
+          axisPointer: { type: "cross", lineStyle: { color: th.ink3, type: "dashed" } },
+          formatter: (items) => {
+            if (!items || !items.length) return "";
+            const tVal = Number(items[0].value[0]).toFixed(2);
+            const rows = items.map((it) => (
+              `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">` +
+              `<span>${it.marker}${it.seriesName}</span>` +
+              `<strong style="font-variant-numeric:tabular-nums;">${Number(it.value[1]).toFixed(3)} kW</strong></div>`
+            )).join("");
+            return `<div style="font-weight:700;margin-bottom:4px;">时刻 t = ${tVal} h</div>${rows}`;
+          }
+        }),
+        dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "none" }],
+        grid: {
+          top: 46,
+          left: 56,
+          right: 24,
+          bottom: 34
+        },
+        xAxis: {
+          type: "value",
+          min: t_ext[0],
+          max: t_ext[t_ext.length - 1],
+          interval: 2,
+          axisLine: { lineStyle: { color: th.border } },
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: {
+            color: th.ink2,
+            fontFamily: FONT_STD,
+            fontSize: 11,
+            formatter: (v) => (v >= 0 && v <= 24 && v % 4 === 0 ? `${v}:00` : "")
+          }
+        },
+        yAxis: {
+          type: "value",
+          splitLine: { lineStyle: { color: th.grid, type: "dashed" } },
+          axisLabel: {
+            color: th.ink3,
+            fontFamily: FONT_STD,
+            fontSize: 11,
+            formatter: (v) => `${Number(v).toFixed(1)} kW`
+          }
+        },
+        series
+      };
     }
 
-    const onMove = (e) => { const r = canvas.getBoundingClientRect(); mx = e.clientX - r.left; clientX = e.clientX; clientY = e.clientY; draw(); };
-    const onLeave = () => { mx = -9999; draw(); opts.onHover && opts.onHover(null); };
-    canvas.addEventListener("pointermove", onMove);
-    canvas.addEventListener("pointerleave", onLeave);
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas.parentElement || canvas);
-    draw();
+    function apply(notMerge = true) {
+      if (chart.isDisposed()) return;
+      chart.setOption(buildOption(), notMerge);
+    }
+
+    const rs = attachResize(host, chart);
+    apply(true);
 
     return {
-      update(nd) { cur = nd; draw(); },
-      setTheme() { draw(); },
-      destroy() { canvas.removeEventListener("pointermove", onMove); canvas.removeEventListener("pointerleave", onLeave); ro.disconnect(); }
+      update(nd) { cur = nd; apply(true); },
+      setTheme() { apply(true); },
+      resize() { rs.resize(); },
+      destroy() { rs.disconnect(); if (!chart.isDisposed()) chart.dispose(); }
     };
   }
 

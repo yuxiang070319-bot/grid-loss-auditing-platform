@@ -38,6 +38,7 @@ ENV/
 *.sqlite
 *.sqlite3
 02_prototype/runtime_data/
+02_prototype/app/vendor/
 
 # --- 超大原始实测数据缓存（~110 MB+，按需本地复现，不随仓库提交） ---
 data_cache/
