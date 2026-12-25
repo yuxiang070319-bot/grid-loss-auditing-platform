@@ -68,39 +68,52 @@ def create_app(
         return render_template("index.html")
 
     # === 向后兼容原 /api/* 路径（零破坏升级） ===
+    def _legacy_json_dict() -> dict:
+        body = request.get_json(silent=True)
+        return body if isinstance(body, dict) else {}
+
     @app.route("/api/overview", methods=["GET"])
     def legacy_overview():
         return jsonify(app.extensions["analytics"].get_overview())
 
     @app.route("/api/simulate_meter", methods=["POST"])
     def legacy_sim_meter():
-        body = request.get_json(silent=True) or {}
-        return jsonify(app.extensions["analytics"].simulate_meter(
-            meter_id=str(body.get("meter_id", "")),
-            step_min=int(body.get("step_min", 60)),
-            delta_pct=float(body.get("delta_pct", 2.0)),
-        ))
+        body = _legacy_json_dict()
+        try:
+            return jsonify(app.extensions["analytics"].simulate_meter(
+                meter_id=str(body.get("meter_id", "")),
+                step_min=int(body.get("step_min", 60)),
+                delta_pct=float(body.get("delta_pct", 2.0)),
+            ))
+        except (TypeError, ValueError) as e:
+            return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
 
     @app.route("/api/simulate_symmetry_fault", methods=["POST"])
     def legacy_sim_sym():
-        body = request.get_json(silent=True) or {}
-        return jsonify(app.extensions["analytics"].simulate_symmetry_fault(
-            area_code=str(body.get("area", "T003")),
-            lam0_pct=float(body.get("lambda_pct", 5.0)),
-            step_min=int(body.get("step_min", 60)),
-            consumer_op=str(body.get("consumer_operator", "rect_left")),
-            phase_shift_min=int(body.get("phase_shift_min", 0)),
-        ))
+        body = _legacy_json_dict()
+        try:
+            return jsonify(app.extensions["analytics"].simulate_symmetry_fault(
+                area_code=str(body.get("area", "T003")),
+                lam0_pct=float(body.get("lambda_pct", 5.0)),
+                step_min=int(body.get("step_min", 60)),
+                consumer_op=str(body.get("consumer_operator", "rect_left")),
+                phase_shift_min=int(body.get("phase_shift_min", 0)),
+            ))
+        except (TypeError, ValueError) as e:
+            return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
 
     @app.route("/api/simulate_triage", methods=["POST"])
     def legacy_sim_triage():
-        body = request.get_json(silent=True) or {}
-        return jsonify(app.extensions["analytics"].simulate_triage(
-            area_code=str(body.get("area", "T007")),
-            scenario=str(body.get("scenario", "cross_day_shift")),
-            magnitude_pct=float(body.get("magnitude_pct", 1.5)),
-            lam0_pct=float(body.get("lambda_pct", 5.0)),
-        ))
+        body = _legacy_json_dict()
+        try:
+            return jsonify(app.extensions["analytics"].simulate_triage(
+                area_code=str(body.get("area", "T007")),
+                scenario=str(body.get("scenario", "cross_day_shift")),
+                magnitude_pct=float(body.get("magnitude_pct", 1.5)),
+                lam0_pct=float(body.get("lambda_pct", 5.0)),
+            ))
+        except (TypeError, ValueError) as e:
+            return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
 
     @app.errorhandler(413)
     def handle_413(_):

@@ -10,7 +10,7 @@ from matplotlib.patches import FancyBboxPatch
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-OUT_PNG = r"C:\Users\LENOVO\.gemini\antigravity\scratch\taqu-line-loss-solution\03_solution_doc\fig_arch_end_edge_cloud.png"
+OUT_PNG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fig_arch_end_edge_cloud.png")
 
 
 def add_box(ax, x, y, w, h, title, body, fc, ec, title_color="#0f294a", title_size=10, body_size=8.4):

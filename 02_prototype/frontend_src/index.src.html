@@ -621,7 +621,6 @@
               <option value="zhipu">智谱 GLM · open.bigmodel.cn/api/paas/v4</option>
               <option value="moonshot">Moonshot Kimi · api.moonshot.cn/v1</option>
               <option value="siliconflow">硅基流动 SiliconFlow · api.siliconflow.cn/v1</option>
-              <option value="ollama">本地 Ollama · 127.0.0.1:11434/v1（免 Key）</option>
               <option value="custom">任意自定义厂商 / 中转网关</option>
             </select>
           </div>
@@ -636,11 +635,11 @@
           </div>
           <div class="field">
             <label class="field-label" for="aiBaseUrl">API Base URL</label>
-            <input class="input" id="aiBaseUrl" type="url" value="https://api.deepseek.com/v1" />
+            <input class="input" id="aiBaseUrl" type="url" value="http://127.0.0.1:11434/v1" />
           </div>
           <div class="field">
             <label class="field-label" for="aiModel">模型名称 / 接入点 ID（Model / Endpoint）</label>
-            <input class="input" id="aiModel" type="text" value="deepseek-chat" />
+            <input class="input" id="aiModel" type="text" value="GridLoss-Local-Expert-V2" />
           </div>
           <div class="field">
             <label class="field-label" for="aiAuthHeader">自定义认证头（留空按协议默认）</label>

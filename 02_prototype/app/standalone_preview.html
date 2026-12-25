@@ -2837,7 +2837,6 @@ input[type="range"]::-moz-range-thumb {
               <option value="zhipu">智谱 GLM · open.bigmodel.cn/api/paas/v4</option>
               <option value="moonshot">Moonshot Kimi · api.moonshot.cn/v1</option>
               <option value="siliconflow">硅基流动 SiliconFlow · api.siliconflow.cn/v1</option>
-              <option value="ollama">本地 Ollama · 127.0.0.1:11434/v1（免 Key）</option>
               <option value="custom">任意自定义厂商 / 中转网关</option>
             </select>
           </div>
@@ -2852,11 +2851,11 @@ input[type="range"]::-moz-range-thumb {
           </div>
           <div class="field">
             <label class="field-label" for="aiBaseUrl">API Base URL</label>
-            <input class="input" id="aiBaseUrl" type="url" value="https://api.deepseek.com/v1" />
+            <input class="input" id="aiBaseUrl" type="url" value="http://127.0.0.1:11434/v1" />
           </div>
           <div class="field">
             <label class="field-label" for="aiModel">模型名称 / 接入点 ID（Model / Endpoint）</label>
-            <input class="input" id="aiModel" type="text" value="deepseek-chat" />
+            <input class="input" id="aiModel" type="text" value="GridLoss-Local-Expert-V2" />
           </div>
           <div class="field">
             <label class="field-label" for="aiAuthHeader">自定义认证头（留空按协议默认）</label>
@@ -3219,7 +3218,7 @@ input[type="range"]::-moz-range-thumb {
         ctx.stroke();
 
         ctx.fillStyle = th.ink3;
-        ctx.font = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `10.5px ${FONT_STD}`;
         ctx.textAlign = "right";
         ctx.fillText(`${t * 25}%`, a.sx - 6, a.sy + 3);
       }
@@ -3276,14 +3275,14 @@ input[type="range"]::-moz-range-thumb {
         if (bar.xi === 4 || bar.xi === 1 || isHit) {
           const topC = P(gx, gy, gz + 0.14);
           ctx.fillStyle = isHit ? th.ink : th.ink2;
-          ctx.font = `${isHit ? "600 11px" : "500 9.5px"} -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.font = `${isHit ? "600 11px" : "500 9.5px"} ${FONT_STD}`;
           ctx.textAlign = "center";
           ctx.fillText(`${bar.val.toFixed(1)}%`, topC.sx, topC.sy);
         }
       }
 
       // X axis labels
-      ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.font = `11px ${FONT_STD}`;
       ctx.fillStyle = th.ink2;
       ctx.textAlign = "center";
       xCats.forEach((lbl, xi) => {
@@ -3298,7 +3297,7 @@ input[type="range"]::-moz-range-thumb {
         ctx.fillStyle = palette[yi % palette.length];
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx, ly - 8, 10, 10, 3) : ctx.fillRect(lx, ly - 8, 10, 10); ctx.fill();
         ctx.fillStyle = th.ink2;
-        ctx.font = "11.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `11.5px ${FONT_STD}`;
         ctx.textAlign = "left";
         ctx.fillText(lbl, lx + 15, ly + 1);
         lx += ctx.measureText(lbl).width + 32;
@@ -3494,7 +3493,7 @@ input[type="range"]::-moz-range-thumb {
         const lx = cx + ox + Math.cos(a.mid) * rx * 0.62;
         const ly = cy + oy + Math.sin(a.mid) * ry * 0.62;
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `600 12px ${FONT_STD}`;
         ctx.textAlign = "center";
         ctx.fillText(`${a.s.value.toFixed(2)}%`, lx, ly + 4);
       }
@@ -3608,8 +3607,10 @@ input[type="range"]::-moz-range-thumb {
       const grid = curData.grid || [[1, 2], [3, 4]];
       const xInts = curData.x_intervals_min || [30, 60, 120, 240];
       const yGrps = curData.y_groups || [];
-      let maxVal = 0;
-      grid.forEach((row) => row.forEach((v) => { if (v > maxVal) maxVal = v; }));
+      let maxVal = 0, peakRow = grid.length - 1, peakCol = grid[0].length - 1;
+      grid.forEach((row, ri) => row.forEach((v, ci) => {
+        if (v > maxVal) { maxVal = v; peakRow = ri; peakCol = ci; }
+      }));
       maxVal = Math.max(maxVal, 1);
 
       const scale = Math.min(w, h) * (w < 460 ? 0.122 : 0.140);
@@ -3697,9 +3698,11 @@ input[type="range"]::-moz-range-thumb {
         ctx.stroke();
       }
 
-      // Peak height flag pin at global maximum (e.g., 16.10% at 240min · 产消剧烈)
-      const peakP = P(2.0, 1.8, maxVal * zScale);
-      const flagTop = P(2.0, 1.8, (maxVal + 2.6) * zScale);
+      // Peak height flag pin at actual global maximum grid coordinate
+      const peakX = -2.0 + (peakCol / Math.max(grid[0].length - 1, 1)) * 4.0;
+      const peakY = -1.8 + (peakRow / Math.max(grid.length - 1, 1)) * 3.6;
+      const peakP = P(peakX, peakY, maxVal * zScale);
+      const flagTop = P(peakX, peakY, (maxVal + 2.6) * zScale);
       ctx.beginPath();
       ctx.moveTo(peakP.sx, peakP.sy);
       ctx.lineTo(flagTop.sx, flagTop.sy);
@@ -3748,7 +3751,7 @@ input[type="range"]::-moz-range-thumb {
       ctx.fillStyle = gBar;
       ctx.fillRect(cbX, cbY, cbW, cbH);
       ctx.fillStyle = th.ink3;
-      ctx.font = "10px -apple-system, sans-serif";
+      ctx.font = `10px ${FONT_STD}`;
       ctx.textAlign = "left"; ctx.fillText("0.4%", cbX, cbY + 19);
       ctx.textAlign = "right"; ctx.fillText(`${maxVal.toFixed(1)}%`, cbX + cbW, cbY + 19);
 
@@ -3831,14 +3834,14 @@ input[type="range"]::-moz-range-thumb {
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.stroke();
         ctx.fillStyle = th.ink3;
-        ctx.font = "10.5px -apple-system, sans-serif";
+        ctx.font = `10.5px ${FONT_STD}`;
         ctx.textAlign = "right";
         ctx.fillText(v.toFixed(2) + "%", padL - 7, y + 3.5);
       }
 
       // X labels
       ctx.fillStyle = th.ink2;
-      ctx.font = "11px -apple-system, sans-serif";
+      ctx.font = `11px ${FONT_STD}`;
       ctx.textAlign = "center";
       labels.forEach((lbl, i) => ctx.fillText(lbl, xOf(i), h - 12));
 
@@ -3914,7 +3917,7 @@ input[type="range"]::-moz-range-thumb {
         ctx.fillStyle = col;
         ctx.fillRect(lx, 12, 12, 3);
         ctx.fillStyle = th.ink2;
-        ctx.font = "11px -apple-system, sans-serif";
+        ctx.font = `11px ${FONT_STD}`;
         ctx.textAlign = "left";
         ctx.fillText(s.name, lx + 17, 17);
         lx += ctx.measureText(s.name).width + 36;
@@ -3962,7 +3965,7 @@ input[type="range"]::-moz-range-thumb {
         const y = yOf(v);
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "right";
+        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
         ctx.fillText(v + "%", padL - 6, y + 3.5);
       });
 
@@ -3999,14 +4002,14 @@ input[type="range"]::-moz-range-thumb {
 
         // X label
         ctx.fillStyle = row.area === "T007" ? th.accent : th.ink3;
-        ctx.font = `${row.area === "T007" ? "600 " : ""}9.5px -apple-system, sans-serif`;
+        ctx.font = `${row.area === "T007" ? "600 " : ""}9.5px ${FONT_STD}`;
         ctx.textAlign = "center";
         ctx.fillText(row.area, gx, h - 12);
       });
 
       // Legend
       ctx.fillStyle = rgba(th.ink3, 0.65); ctx.fillRect(padL, 11, 10, 8);
-      ctx.fillStyle = th.ink2; ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "left";
+      ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
       ctx.fillText("静态固定阈值 (LOAO)", padL + 14, 19);
       ctx.fillStyle = th.green; ctx.fillRect(padL + 140, 11, 10, 8);
       ctx.fillStyle = th.ink2; ctx.fillText("户数自适配动态带", padL + 154, 19);
@@ -4087,12 +4090,12 @@ input[type="range"]::-moz-range-thumb {
         const y = yOf(v);
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "right";
+        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
         ctx.fillText(v.toFixed(1) + " kW", padL - 6, y + 3.5);
       }
 
       // X ticks
-      ctx.fillStyle = th.ink2; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = th.ink2; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "center";
       [0, 4, 8, 12, 16, 20, 24].forEach((hr) => ctx.fillText(`${hr}:00`, xOf(hr), h - 12));
 
       // 15-min positive power area + line
@@ -4138,7 +4141,7 @@ input[type="range"]::-moz-range-thumb {
       let lx = padL;
       leg.forEach(([c, name]) => {
         ctx.fillStyle = c; ctx.fillRect(lx, 11, 10, 4);
-        ctx.fillStyle = th.ink2; ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "left";
+        ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
         ctx.fillText(name, lx + 14, 16);
         lx += ctx.measureText(name).width + 30;
       });
@@ -4161,6 +4164,8 @@ input[type="range"]::-moz-range-thumb {
             ]
           }, clientX, clientY);
         }
+      } else if (opts.onHover && mx > -999) {
+        opts.onHover(null);
       }
     }
 
@@ -4246,6 +4251,7 @@ input[type="range"]::-moz-range-thumb {
     lastSymSim: null,
     lastTriageSim: null,
     datasets: [],
+    selectedDatasetId: null,
     aiConfig: {
       provider: localStorage.getItem("gl_ai_provider") || "builtin_expert",
       protocol: localStorage.getItem("gl_ai_protocol") || "openai_compatible",
@@ -4353,18 +4359,20 @@ input[type="range"]::-moz-range-thumb {
       return out;
     },
     boundaryScalars(pExt, s) {
+      if (s <= 1) return [0, 0];
       const half = Math.floor(s / 2);
-      const calcAt = (c) => {
+      const halfIntegral = (startIdx) => {
         let sum = 0;
-        for (let k = 1; k <= half; k++) {
-          const wk = k < half ? (half - k) : 0.25;
-          const prev = pExt[Math.max(0, c - k)];
-          const next = pExt[Math.min(pExt.length - 1, c + k)];
-          sum += (wk / half) * (prev - next) * STEP_H;
+        for (let i = 0; i <= half; i++) {
+          const idx = Math.max(0, Math.min(pExt.length - 1, startIdx + i));
+          const w = (i === 0 || i === half) ? 0.5 * STEP_H : STEP_H;
+          sum += pExt[idx] * w;
         }
-        return 0.5 * sum;
+        return sum;
       };
-      return [calcAt(DAY_LO), calcAt(DAY_HI)];
+      const d0 = 0.5 * (halfIntegral(DAY_LO - half) - halfIntegral(DAY_LO));
+      const dT = 0.5 * (halfIntegral(DAY_HI - half) - halfIntegral(DAY_HI));
+      return [d0, dT];
     },
     calcBytes698(pts, triggered, extraB) {
       const p = (EMBED.benchmarks && EMBED.benchmarks.protocol_dlt698_45) || {
@@ -4457,7 +4465,13 @@ input[type="range"]::-moz-range-thumb {
       const nmS = this.centerNodes(ps, s);
       const w = this.trapzWeights(nmS.length, dtH);
       const esHat = nmS.reduce((a, v, i) => a + v * w[i], 0);
-      const pcShift = phaseShiftMin !== 0 ? pc.slice(1).concat([pc[0]]) : pc;
+      const shiftSteps = Math.round(phaseShiftMin / 15);
+      let pcShift = pc;
+      if (shiftSteps !== 0) {
+        const len = pc.length;
+        const k = ((shiftSteps % len) + len) % len;
+        pcShift = pc.slice(k).concat(pc.slice(0, k));
+      }
       const nmC = this.centerNodes(pcShift, s);
       let ecHat;
       if (consumerOp === "rect_left") {
@@ -4513,23 +4527,38 @@ input[type="range"]::-moz-range-thumb {
       const lam3d = (es3.reduce((a, b) => a + b, 0) - ec3.reduce((a, b) => a + b, 0)) / es3.reduce((a, b) => a + b, 0) * 100;
       const dev1d = Math.abs(dailyLams[0] - lam0Pct);
       const dev3d = Math.abs(lam3d - lam0Pct);
-      const band1d = Number((0.45 + 1.85 / Math.sqrt(Math.max(area.median_nhh, 1)) + 0.35 * epsC0).toFixed(3));
-      const band3d = Number((Math.max(0.28, band1d * 0.45)).toFixed(3));
-      let verdict = "NORMAL", action = "无需派单：单日与 3 日偏差均在动态置信带内。";
+      // 与后端 DynamicConfidenceBandTriage 数学口径完全一致
+      const scaleN = Math.sqrt(Math.max(1.0, 35.0 / Math.max(area.median_nhh, 1)));
+      const quadBand = Math.max(0.012 * scaleN, 0.035 * Math.abs(epsC0));
+      const dynamicBandPp = Number(Math.hypot(quadBand, 0.15).toFixed(4));
+      const band1d = Number(Math.max(dynamicBandPp, 0.50).toFixed(4));
+      const band3d = 0.35;
+      let status = "NORMAL_OR_WITHIN_BAND";
+      let verdict = "NORMAL";
+      let dispatch = false;
+      let reason = `当日偏离 ${dev1d.toFixed(3)} pp 位于动态误差置信带 ±${band1d.toFixed(3)} pp 内，判定为正常或可解释统计扰动，免派单。`;
       if (dev1d > band1d && dev3d <= band3d) {
+        status = "CROSS_DAY_SHIFT_FALSE_ALARM";
         verdict = "FALSE_ALARM_CROSS_DAY_SHIFT";
-        action = "已拦截假异常：单日超阈但 3 日 Telescoping 自动回落至置信带内，判定为跨日冻结移位，不派发外勤工单。";
-      } else if (dev3d > band3d) {
+        dispatch = false;
+        reason = `当日线损偏离 ${dev1d.toFixed(3)} pp 越限，但 3 日 Telescoping 累计偏离仅 ${dev3d.toFixed(3)} pp (≤ ${band3d.toFixed(2)} pp)，证实为跨日边界能量转移假异常，已自动脱敏拦截。`;
+      } else if (dev1d > band1d) {
+        status = "CONFIRMED_TRUE_ANOMALY";
         verdict = "TRUE_ANOMALY_DISPATCH";
-        action = "确认真异常：连续 3 日聚合线损持续偏离动态带，建议立即派发窃电 / 互感器欠计专项核查工单。";
+        dispatch = true;
+        const direction = dailyLams[0] < 0 ? "负损/串户/光伏反送口径异常" : (lam3d > lam0Pct ? "持续高损/窃电嫌疑" : "持续低损/漏计嫌疑");
+        reason = `当日偏离 ${dev1d.toFixed(3)} pp 且 3 日累计偏离 ${dev3d.toFixed(3)} pp 双重越限，判定为【${direction}】，建议派单联动等效电阻与户变拓扑核查。`;
       }
       return {
         area: areaCode, area_desc: area.desc, median_nhh: area.median_nhh,
         dates_3d: dates3, daily_lams_pct: dailyLams,
-        lam_1d_pct: dailyLams[0], lam_3d_pct: Number(lam3d.toFixed(4)),
+        status, dispatch_workorder: dispatch,
+        lam_baseline_pct: lam0Pct,
+        lam_day_pct: dailyLams[0], lam_1d_pct: dailyLams[0],
+        lam_3d_telescoping_pct: Number(lam3d.toFixed(4)), lam_3d_pct: Number(lam3d.toFixed(4)),
         dev_1d_pp: Number(dev1d.toFixed(4)), dev_3d_pp: Number(dev3d.toFixed(4)),
-        band_1d_pp: band1d, band_3d_pp: band3d,
-        verdict, action,
+        dynamic_band_pp: dynamicBandPp, band_1d_pp: band1d, band_3d_pp: band3d,
+        verdict, action: reason, reason,
         single_day_legacy_alarm: dev1d > 0.50
       };
     },
@@ -4543,7 +4572,7 @@ input[type="range"]::-moz-range-thumb {
         ""
       ];
       if (m) {
-        lines.push(`1. 单户边界机制（${m.meter.label || m.meter.id}，步长 ${m.step_min} min）：`);
+        lines.push(`1. 单户边界机制（${m.meter.tag || m.meter.label || m.meter.id}，步长 ${m.step_min} min）：`);
         lines.push(`   - 参考受电量 ${m.eref_pos_kwh} kWh，日界净残差 ${(m.boundary_net_error_kwh).toFixed(4)} kWh，无补偿粗档误差 ${m.coarse_uncomp_err_pct}%。`);
         lines.push(`   - Mode A 误差 ${m.modes.mode_a.err_pct}%（${m.modes.mode_a.triggered ? "精准触发15min重算" : "粗档直接放行"}，字节净省 ${m.modes.mode_a.saving_pct}%）；Mode B 仅追加 6 字节即达 0.00% 浮点零误差且净省 ${m.modes.mode_b.saving_pct}%。`);
       }
@@ -4552,9 +4581,11 @@ input[type="range"]::-moz-range-thumb {
         lines.push(`   - 无防护计算线损 ${s.raw_unprotected.lambda_hat_pct}%（绝对偏差 ${s.raw_unprotected.abs_err_pp} pp）；网关状态：${s.gateway_audit.passed ? "对称合规" : "已自动拦截并强制重构"}，修正后偏差降至 ${s.after_gateway_protected.abs_err_pp} pp。`);
       }
       if (t) {
+        const b1 = t.band_1d_pp ?? t.dynamic_band_pp ?? 0.5;
+        const b3 = t.band_3d_pp ?? 0.35;
         lines.push(`3. 二级分流与运维派单（${t.area}，户数 ${t.median_nhh}）：`);
-        lines.push(`   - 单日偏差 ${t.dev_1d_pp} pp（动态带 ±${t.band_1d_pp} pp），3 日聚合偏差 ${t.dev_3d_pp} pp（3 日带 ±${t.band_3d_pp} pp）。`);
-        lines.push(`   - 研判结论：${t.action}`);
+        lines.push(`   - 单日偏差 ${t.dev_1d_pp} pp（动态带 ±${b1} pp），3 日聚合偏差 ${t.dev_3d_pp} pp（3 日带 ±${b3} pp）。`);
+        lines.push(`   - 研判结论：${t.action || t.reason || ""}`);
       }
       lines.push("", "4. 工程落地建议：优先启用 Level 0 表码直读；曲积分核算推荐 TTU 部署 Mode A-60（免改主站规约）或 Mode B-120（需 6B 扩展字段）；如需调用外部大模型生成深度定制报告，请在右上角设置 → AI 模型中填入任意厂商 API Key。");
       return lines.join("\n");
@@ -4797,24 +4828,33 @@ input[type="range"]::-moz-range-thumb {
     state.lastTriageSim = res;
 
     const badge = $("triStatusBadge");
+    const verdict = res.verdict || (
+      res.status === "CROSS_DAY_SHIFT_FALSE_ALARM" ? "FALSE_ALARM_CROSS_DAY_SHIFT"
+      : (res.status === "CONFIRMED_TRUE_ANOMALY" ? "TRUE_ANOMALY_DISPATCH" : "NORMAL")
+    );
+    const actionText = res.action || res.reason || "完成分流研判";
+    const band1d = res.band_1d_pp ?? Math.max(Number(res.dynamic_band_pp ?? 0.5), 0.5);
+    const band3d = res.band_3d_pp ?? 0.35;
+    const lam3d = res.lam_3d_pct ?? res.lam_3d_telescoping_pct ?? 0;
+
     let vCls = "safe", vLabel = "正常运行";
-    if (res.verdict === "FALSE_ALARM_CROSS_DAY_SHIFT") { vCls = "warn"; vLabel = "拦截跨日假告警"; }
-    else if (res.verdict === "TRUE_ANOMALY_DISPATCH") { vCls = "danger"; vLabel = "派发真异常工单"; }
+    if (verdict === "FALSE_ALARM_CROSS_DAY_SHIFT") { vCls = "warn"; vLabel = "拦截跨日假告警"; }
+    else if (verdict === "TRUE_ANOMALY_DISPATCH") { vCls = "danger"; vLabel = "派发真异常工单"; }
     badge.className = "badge " + (vCls === "safe" ? "ok" : (vCls === "warn" ? "warn" : "err"));
     badge.textContent = vLabel;
 
     $("triResultBox").innerHTML = `
-      <div class="verdict-banner ${vCls}">${esc(res.action)}</div>
+      <div class="verdict-banner ${vCls}">${esc(actionText)}</div>
       <div class="grid-2" style="margin-top: 12px;">
         <div class="sub-card">
           <div class="kpi-label">单日偏离 vs 动态 1 日带</div>
-          <div class="kpi-val tabular">${res.dev_1d_pp} pp <span class="card-sub">/ ±${res.band_1d_pp} pp</span></div>
+          <div class="kpi-val tabular">${res.dev_1d_pp} pp <span class="card-sub">/ ±${band1d} pp</span></div>
           <div class="kpi-delta ${res.single_day_legacy_alarm ? "neg" : "pos"}">传统静态 ±0.50 pp：${res.single_day_legacy_alarm ? "已触发误告警" : "未触发"}</div>
         </div>
         <div class="sub-card">
           <div class="kpi-label">3 日聚合偏离 vs 3 日带</div>
-          <div class="kpi-val tabular">${res.dev_3d_pp} pp <span class="card-sub">/ ±${res.band_3d_pp} pp</span></div>
-          <div class="kpi-delta ${res.dev_3d_pp > res.band_3d_pp ? "neg" : "pos"}">3 日聚合线损率：${res.lam_3d_pct}%（基准 5.00%）</div>
+          <div class="kpi-val tabular">${res.dev_3d_pp} pp <span class="card-sub">/ ±${band3d} pp</span></div>
+          <div class="kpi-delta ${res.dev_3d_pp > band3d ? "neg" : "pos"}">3 日聚合线损率：${lam3d}%（基准 5.00%）</div>
         </div>
       </div>
       <div class="table-wrap" style="margin-top: 12px;">
@@ -4836,50 +4876,111 @@ input[type="range"]::-moz-range-thumb {
   }
 
   // ======================== File Upload & Datasets ========================
-  function parseCsvLocally(text) {
-    const lines = text.trim().split(/\r?\n/).filter(Boolean);
-    if (lines.length < 2) throw new Error("CSV 文件至少需要表头和一行数据");
-    const headers = lines[0].split(",").map((s) => s.trim());
-    const pIdx = [];
-    for (let i = 0; i < 96; i++) {
-      const idx = headers.indexOf("p_" + i);
-      if (idx >= 0) pIdx.push(idx);
+  function padSeriesTo113(vals) {
+    if (vals.length === 113) return vals.slice();
+    let arr = vals.slice();
+    if (arr.length === 96) arr.push(arr[arr.length - 1]);
+    if (arr.length === 97) {
+      return new Array(8).fill(arr[0]).concat(arr, new Array(8).fill(arr[arr.length - 1]));
     }
-    if (pIdx.length < 96) throw new Error("未找到完整的 p_0 .. p_95 功率列，请先下载标准模板");
-    const mIdx = headers.indexOf("meter_id");
-    const dIdx = headers.indexOf("date");
+    throw new Error(`单条功率序列点数必须为 96、97 或 113（15 min 步长），当前收到 ${vals.length} 点`);
+  }
+
+  function evaluateSeriesListLocally(seriesList, filename) {
+    if (!seriesList.length) throw new Error("上传数据为空，未解析到任何有效表计记录");
     const stepMin = Number($("upStep").value) || 60;
     const deltaPct = Number($("upDelta").value) || 2.0;
     const s = STEP_OF_MIN[stepMin] || 4;
+    const coarsePts = Math.floor(96 / s);
     let totalE = 0, trigCnt = 0;
-    for (let r = 1; r < lines.length; r++) {
-      const cols = lines[r].split(",");
-      const vals = pIdx.map((i) => Number(cols[i]));
-      if (vals.some((v) => !Number.isFinite(v))) throw new Error(`第 ${r + 1} 行存在缺失值 NaN，门控已拒绝插补`);
-      const ext = new Array(8).fill(vals[0]).concat(vals, new Array(9).fill(vals[vals.length - 1]));
+    const coarseErrs = [];
+    for (let r = 0; r < seriesList.length; r++) {
+      const vals = seriesList[r];
+      if (!Array.isArray(vals) || vals.some((v) => !Number.isFinite(v))) {
+        throw new Error(`第 ${r + 1} 条记录存在缺失值 NaN 或非数值，门控已拒绝插补`);
+      }
+      const ext = padSeriesTo113(vals);
       const pPos = ext.map((v) => Math.max(v, 0));
       const eRef = OfflineSDK.refEnergy15(pPos);
       const [d0, dT] = OfflineSDK.boundaryScalars(pPos, s);
-      if (Math.abs(d0 - dT) / Math.max(eRef, 1e-12) * 100 > deltaPct) trigCnt++;
+      const errPct = eRef >= 1e-6 ? Math.abs(d0 - dT) / eRef * 100 : 0;
+      coarseErrs.push(errPct);
+      if (errPct > deltaPct) trigCnt++;
       totalE += eRef;
     }
-    const count = lines.length - 1;
+    coarseErrs.sort((a, b) => a - b);
+    const p95Idx = Math.min(coarseErrs.length - 1, Math.floor(0.95 * (coarseErrs.length - 1)));
+    const count = seriesList.length;
     const trigRate = (trigCnt / count) * 100;
-    const savingA = (1 - (96 / s + (trigCnt / count) * 96) / 96) * 100;
+    const savingA = (1 - (coarsePts + (trigCnt / count) * 96) / 96) * 100;
+    const totalRefR = Number(totalE.toFixed(3));
+    const saveAR = Number(savingA.toFixed(2));
     return {
       id: Date.now(),
-      name: "本地离线解析批次",
+      name: filename || "本地离线解析批次",
       source_type: "browser_local",
       record_count: count,
       created_at: new Date().toLocaleString(),
       summary: {
-        records: count, step_min: stepMin, delta_pct: deltaPct,
-        total_ref_kwh: Number(totalE.toFixed(3)),
+        record_count: count,
+        records: count,
+        step_min: stepMin,
+        delta_pct: deltaPct,
+        total_ref_pos_kwh: totalRefR,
+        total_ref_kwh: totalRefR,
+        coarse_p95_err_pct: Number(coarseErrs[p95Idx].toFixed(4)),
         mode_a_trigger_rate_pct: Number(trigRate.toFixed(2)),
-        mode_a_net_saving_pct: Number(savingA.toFixed(2)),
+        mode_a_point_saving_pct: saveAR,
+        mode_a_net_saving_pct: saveAR,
         mode_b_max_err_pct: 0.0
       }
     };
+  }
+
+  function parseCsvLocally(text, filename) {
+    const cleaned = text.replace(/^\uFEFF/, "").trim();
+    const lines = cleaned.split(/\r?\n/).filter((ln) => ln.trim().length > 0);
+    if (lines.length < 2) throw new Error("CSV 文件至少需要表头和一行数据");
+    const firstLine = lines[0];
+    const delim = firstLine.includes("\t") ? "\t" : (firstLine.includes(";") ? ";" : (firstLine.includes("|") ? "|" : ","));
+    const headers = firstLine.split(delim).map((s) => s.trim().toLowerCase());
+    const pCols = [];
+    headers.forEach((h, idx) => {
+      if (h.startsWith("p_")) {
+        const numPart = Number(h.slice(2));
+        pCols.push({ idx, key: Number.isFinite(numPart) ? numPart : idx, raw: h });
+      }
+    });
+    pCols.sort((a, b) => a.key - b.key);
+    const pIdx = pCols.map((c) => c.idx);
+    if (![96, 97, 113].includes(pIdx.length)) {
+      throw new Error(`未找到完整的 96/97/113 点功率列（P_0..P_95 或 p_0..p_95），当前仅识别到 ${pIdx.length} 列`);
+    }
+    const seriesList = [];
+    for (let r = 1; r < lines.length; r++) {
+      const cols = lines[r].split(delim);
+      const vals = pIdx.map((i) => {
+        const raw = cols[i] == null ? "" : cols[i].trim();
+        if (raw === "") return NaN;
+        return Number(raw);
+      });
+      seriesList.push(vals);
+    }
+    return evaluateSeriesListLocally(seriesList, filename);
+  }
+
+  function parseJsonRecordsLocally(arr, filename) {
+    if (!Array.isArray(arr) || !arr.length) throw new Error("JSON 文件未包含有效记录数组");
+    const seriesList = arr.map((row, idx) => {
+      if (!row || typeof row !== "object") throw new Error(`第 ${idx + 1} 条 JSON 记录必须是对象`);
+      if (Array.isArray(row.p_net_ext)) return row.p_net_ext.map((x) => (x === "" || x == null ? NaN : Number(x)));
+      if (Array.isArray(row.power_series)) return row.power_series.map((x) => (x === "" || x == null ? NaN : Number(x)));
+      const pKeys = Object.keys(row).filter((k) => /^p_/i.test(k));
+      pKeys.sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+      if (!pKeys.length) throw new Error(`第 ${idx + 1} 条 JSON 记录缺少 power_series / p_net_ext 或 P_0..P_95 字段`);
+      return pKeys.map((k) => (row[k] === "" || row[k] == null ? NaN : Number(row[k])));
+    });
+    return evaluateSeriesListLocally(seriesList, filename);
   }
 
   async function handleFileUpload(file) {
@@ -4908,7 +5009,10 @@ input[type="range"]::-moz-range-thumb {
         fd.append("delta_pct", $("upDelta").value);
         const res = await apiFetch("/api/v1/ingest/upload", { method: "POST", body: fd });
         const ds = res.dataset;
-        box.innerHTML = `<div class="verdict-banner safe">入库成功（ID #${ds.id}）：共 ${ds.record_count} 条户-日，总参考电量 ${ds.summary.total_ref_kwh} kWh，Mode A 净省 ${ds.summary.mode_a_net_saving_pct}%，Mode B 最大误差 ${ds.summary.mode_b_max_err_pct}%。</div>`;
+        const sm = ds.summary || {};
+        const totalKwh = sm.total_ref_pos_kwh ?? sm.total_ref_kwh ?? "-";
+        const saveA = sm.mode_a_point_saving_pct ?? sm.mode_a_net_saving_pct ?? "-";
+        box.innerHTML = `<div class="verdict-banner safe">入库成功（ID #${ds.id}）：共 ${ds.record_count} 条户-日，总参考电量 ${totalKwh} kWh，Mode A 净省 ${saveA}%，Mode B 最大误差 ${sm.mode_b_max_err_pct ?? 0}%。</div>`;
         showToast("数据集已通过 SDK 校验并安全入库", "ok");
         await refreshDatasets();
         return;
@@ -4922,26 +5026,22 @@ input[type="range"]::-moz-range-thumb {
     // Offline local CSV/TSV/TXT/JSON/JSONL preview parsing
     try {
       if ([".xlsx", ".xls", ".zip", ".xml"].includes(ext)) {
-        throw new Error(`离线双击模式暂仅直解 CSV/TSV/TXT/JSON/JSONL；请在本地服务 http://127.0.0.1:5058 导入 ${ext} 并在本机闭环解析入库`);
+        throw new Error(`离线双击模式暂仅直解 CSV/TSV/TXT/JSON/JSONL；请在本地或服务器部署 Python 后端导入 ${ext} 并在本机闭环解析入库`);
       }
       const text = await file.text();
       let ds;
       if ([".csv", ".tsv", ".txt"].includes(ext)) {
-        ds = parseCsvLocally(text.replace(/[\t;|]/g, ","));
-        ds.name = file.name;
+        ds = parseCsvLocally(text, file.name);
       } else {
         const arr = ext === ".jsonl" || ext === ".ndjson"
           ? text.trim().split(/\r?\n/).filter(Boolean).map((ln) => JSON.parse(ln))
-          : (() => { const j = JSON.parse(text); return Array.isArray(j) ? j : (j.records || j.data || [j]); })();
-        ds = {
-          id: Date.now(), name: file.name, source_type: "browser_local", record_count: arr.length,
-          created_at: new Date().toLocaleString(),
-          summary: { records: arr.length, step_min: Number($("upStep").value), delta_pct: Number($("upDelta").value), total_ref_kwh: 0, mode_a_trigger_rate_pct: 0, mode_a_net_saving_pct: 75.0, mode_b_max_err_pct: 0 }
-        };
+          : (() => { const j = JSON.parse(text); return Array.isArray(j) ? j : (j.records || j.data || j.items || [j]); })();
+        ds = parseJsonRecordsLocally(arr, file.name);
       }
       state.datasets.unshift(ds);
       renderDatasetList();
-      box.innerHTML = `<div class="verdict-banner safe">离线解析完成（${esc(ds.name)}）：共 ${ds.record_count} 条，Mode A 净省 ${ds.summary.mode_a_net_saving_pct}%。启动后端后可持久化入库。</div>`;
+      const sm = ds.summary || {};
+      box.innerHTML = `<div class="verdict-banner safe">离线解析完成（${esc(ds.name)}）：共 ${ds.record_count} 条，总参考电量 ${sm.total_ref_pos_kwh} kWh，Mode A 净省 ${sm.mode_a_point_saving_pct}%，Mode B 误差 ${sm.mode_b_max_err_pct}%。启动后端后可持久化入库。</div>`;
       showToast("本地解析完成", "ok");
     } catch (e) {
       box.innerHTML = `<div class="verdict-banner danger">${esc(e.message)}</div>`;
@@ -4969,12 +5069,14 @@ input[type="range"]::-moz-range-thumb {
     list.innerHTML = state.datasets.map((ds) => {
       const sm = ds.summary || {};
       const trig = Number(sm.mode_a_trigger_rate_pct ?? 0);
+      const totalKwh = sm.total_ref_pos_kwh ?? sm.total_ref_kwh ?? "-";
+      const saveA = sm.mode_a_point_saving_pct ?? sm.mode_a_net_saving_pct ?? "-";
       const riskCls = trig > 25 ? "err" : (trig > 10 ? "warn" : "ok");
       return `
         <div class="dataset-item">
           <div>
             <div class="ds-name">${esc(ds.name)} <span class="badge info">${esc(ds.source_type || "file")}</span> <span class="badge ${riskCls}">触发 ${trig}%</span></div>
-            <div class="card-sub tabular">${ds.record_count} 条 · 参考电量 ${sm.total_ref_kwh ?? "-"} kWh · Mode A 净省 ${sm.mode_a_net_saving_pct ?? "-"}% · Mode B 误差 ${sm.mode_b_max_err_pct ?? 0}%</div>
+            <div class="card-sub tabular">${ds.record_count} 条 · 参考电量 ${totalKwh} kWh · Mode A 净省 ${saveA}% · Mode B 误差 ${sm.mode_b_max_err_pct ?? 0}%</div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;">
             <button class="btn btn-primary btn-sm" data-analyze-ds="${ds.id}" type="button">分析此数据</button>
@@ -4988,16 +5090,19 @@ input[type="range"]::-moz-range-thumb {
         const id = Number(btn.dataset.analyzeDs);
         const ds = state.datasets.find((x) => x.id === id);
         if (!ds) return;
+        state.selectedDatasetId = ds.id;
         const sm = ds.summary || {};
+        const totalKwh = sm.total_ref_pos_kwh ?? sm.total_ref_kwh ?? "-";
+        const saveA = sm.mode_a_point_saving_pct ?? sm.mode_a_net_saving_pct ?? "-";
         $("uploadResultBox").innerHTML = `
           <div class="verdict-banner ${(sm.mode_a_trigger_rate_pct || 0) > 25 ? "danger" : "safe"}">
             <strong>【数据集深度审计 · ${esc(ds.name)}】</strong><br>
             样本量：${ds.record_count} 户-日 · 步长 ${sm.step_min || 60} min · 门限 δ=${sm.delta_pct || 2.0}%<br>
-            参考总受电量：${sm.total_ref_kwh ?? "-"} kWh · Mode A 触发补发率：${sm.mode_a_trigger_rate_pct ?? 0}% · Mode A 净省率：${sm.mode_a_net_saving_pct ?? "-"}% · Mode B 最大误差：${sm.mode_b_max_err_pct ?? 0}%
+            参考总受电量：${totalKwh} kWh · Mode A 触发补发率：${sm.mode_a_trigger_rate_pct ?? 0}% · Mode A 净省率：${saveA}% · Mode B 最大误差：${sm.mode_b_max_err_pct ?? 0}%
           </div>
         `;
         if ($("aiContextScope")) $("aiContextScope").value = "latest_dataset";
-        if ($("aiQuestion")) $("aiQuestion").value = `请针对刚选中的实测上传数据集「${ds.name}」（共 ${ds.record_count} 条，参考电量 ${sm.total_ref_kwh ?? 0} kWh，Mode A 净省 ${sm.mode_a_net_saving_pct ?? 0}%）给出异常标红排查与降频策略配置建议。`;
+        if ($("aiQuestion")) $("aiQuestion").value = `请针对刚选中的实测上传数据集「${ds.name}」（共 ${ds.record_count} 条，参考电量 ${totalKwh} kWh，Mode A 净省 ${saveA}%）给出异常标红排查与降频策略配置建议。`;
         runAIAnalysis();
         showToast(`已选中「${ds.name}」并启动本地深度分析`, "ok");
       });
@@ -5024,9 +5129,20 @@ input[type="range"]::-moz-range-thumb {
       window.open("/api/v1/ingest/template", "_blank");
       return;
     }
-    const cols = ["meter_id", "area_id", "date"].concat(Array.from({ length: 96 }, (_, i) => "p_" + i));
-    const row1 = ["DEMO_M001", "T003", "2025-12-01"].concat(Array.from({ length: 96 }, (_, i) => (1.2 + 0.8 * Math.sin(i / 15)).toFixed(3)));
-    const csv = "\uFEFF" + cols.join(",") + "\n" + row1.join(",") + "\n";
+    const cols = ["area_id", "meter_id", "date", "user_type"].concat(Array.from({ length: 96 }, (_, i) => "P_" + i));
+    const p1 = Array.from({ length: 96 }, (_, i) => {
+      const t = i * 0.25;
+      const v = Math.max(0.1, 0.6 + 1.4 * Math.exp(-0.5 * Math.pow((t - 8.0) / 1.5, 2)) + 2.2 * Math.exp(-0.5 * Math.pow((t - 19.5) / 2.0, 2)));
+      return v.toFixed(3);
+    });
+    const p2 = Array.from({ length: 96 }, (_, i) => {
+      const t = i * 0.25;
+      const v = 0.8 + 1.5 * Math.exp(-0.5 * Math.pow((t - 20.0) / 1.8, 2)) - 4.2 * Math.exp(-0.5 * Math.pow((t - 12.5) / 2.2, 2));
+      return v.toFixed(3);
+    });
+    const row1 = ["T099", "T099_U001", "2026-12-25", "普通居民用户"].concat(p1);
+    const row2 = ["T099", "T099_U002", "2026-12-25", "光伏产消者"].concat(p2);
+    const csv = "\uFEFF" + cols.join(",") + "\n" + row1.join(",") + "\n" + row2.join(",") + "\n";
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -5127,10 +5243,12 @@ input[type="range"]::-moz-range-thumb {
         state.aiConfig = res.config;
       } catch (e) { showToast(e.message, "err"); return; }
     } else {
+      state.aiConfig.has_api_key = false;
+      state.aiConfig.api_key_masked = "";
       state.aiConfig.has_key = false;
       state.aiConfig.key_masked = "";
-      state.aiConfig._session_key = "";
     }
+    if ($("aiApiKey")) $("aiApiKey").value = "";
     syncAIConfigUI();
     showToast("已清除外部 AI API Key，自动回退内置专家规则引擎", "ok");
   }
@@ -5140,8 +5258,21 @@ input[type="range"]::-moz-range-thumb {
       showToast("连通性探测需启动 Python 后端服务（避免浏览器跨域限制）", "info");
       return;
     }
+    const payload = {
+      provider: $("aiPreset").value,
+      protocol: $("aiProtocol").value,
+      base_url: $("aiBaseUrl").value.trim(),
+      model: $("aiModel").value.trim(),
+      auth_header: $("aiAuthHeader").value.trim()
+    };
+    const typedKey = $("aiApiKey").value.trim();
+    if (typedKey) payload.api_key = typedKey;
     try {
-      const res = await apiFetch("/api/v1/ai/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const res = await apiFetch("/api/v1/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
       showToast(res.message || "AI 通道测试通过", res.connected ? "ok" : "info");
     } catch (e) {
       showToast("连通测试失败：" + e.message, "err");
@@ -5152,12 +5283,13 @@ input[type="range"]::-moz-range-thumb {
     const out = $("aiOutputBox");
     const q = $("aiQuestion").value.trim();
     const scope = $("aiContextScope").value;
+    const targetDs = state.datasets.find((x) => x.id === state.selectedDatasetId) || state.datasets[0] || null;
     const ctx = {
       scope,
       meter_sim: state.lastMeterSim,
       symmetry_sim: state.lastSymSim,
       triage_sim: state.lastTriageSim,
-      latest_dataset: state.datasets[0] || null
+      latest_dataset: targetDs
     };
     out.innerHTML = `<div class="ai-placeholder">正在调用分析引擎，请稍候...</div>`;
 
@@ -5168,7 +5300,16 @@ input[type="range"]::-moz-range-thumb {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ context: ctx, question: q })
         });
-        out.innerHTML = `<div class="ai-meta-line"><span class="badge ok">${esc(res.engine || "AI")}</span><span class="card-sub">${esc(res.model || "")}</span></div><pre class="ai-pre">${esc(res.report || res.answer || "")}</pre>`;
+        const modeMap = {
+          external_llm: `外部大模型 · ${res.provider || "LLM"}`,
+          builtin_expert: "内置本地专家规则引擎",
+          builtin_expert_local_only: "纯本地隐私锁 · 本地专家引擎",
+          fallback_after_error: "异常安全回退 · 本地专家引擎"
+        };
+        const engineLabel = modeMap[res.mode] || res.engine || res.provider || "本地专家引擎";
+        const badgeCls = res.mode === "fallback_after_error" ? "warn" : "ok";
+        const warnHtml = res.warning ? `<div class="verdict-banner warn" style="margin-bottom:8px;">${esc(res.warning)}</div>` : "";
+        out.innerHTML = `${warnHtml}<div class="ai-meta-line"><span class="badge ${badgeCls}">${esc(engineLabel)}</span><span class="card-sub">${esc(res.model || "")}</span></div><pre class="ai-pre">${esc(res.report || res.answer || "")}</pre>`;
         return;
       } catch (e) {
         showToast("后端分析失败，已回退本地专家规则：" + e.message, "err");
@@ -5476,7 +5617,7 @@ input[type="range"]::-moz-range-thumb {
   // ======================== Bootstrap ========================
   function populateSelects() {
     const meters = (EMBED.demo && EMBED.demo.sample_meters) || [];
-    $("selMeter").innerHTML = meters.map((m) => `<option value="${esc(m.id)}">${esc(m.label || m.id)}（${esc(m.date || "")}）</option>`).join("");
+    $("selMeter").innerHTML = meters.map((m) => `<option value="${esc(m.id)}">${esc(m.tag || m.label || m.id)}（${esc(m.area || "")} · ${esc(m.date || "")}）</option>`).join("");
     const areas = (EMBED.demo && EMBED.demo.demo_areas) || [];
     const areaOpts = areas.map((a) => `<option value="${esc(a.area)}">${esc(a.area)} · ${esc(a.desc)}（${a.median_nhh}户）</option>`).join("");
     $("symArea").innerHTML = areaOpts;
@@ -5545,9 +5686,11 @@ input[type="range"]::-moz-range-thumb {
 
     // Symmetry & Triage
     $("symLam").addEventListener("input", (e) => { $("symLamVal").textContent = Number(e.target.value).toFixed(1) + "%"; });
+    $("symLam").addEventListener("change", runSymmetrySimulation);
     $("btnRunSym").addEventListener("click", runSymmetrySimulation);
     ["symArea", "symOp", "symPhase", "symStep"].forEach((id) => $(id).addEventListener("change", runSymmetrySimulation));
     $("triMag").addEventListener("input", (e) => { $("triMagVal").textContent = Number(e.target.value).toFixed(1) + "%"; });
+    $("triMag").addEventListener("change", runTriageSimulation);
     $("btnRunTriage").addEventListener("click", runTriageSimulation);
     ["triArea", "triScenario"].forEach((id) => $(id).addEventListener("change", runTriageSimulation));
 
@@ -5607,8 +5750,9 @@ input[type="range"]::-moz-range-thumb {
       const p = AI_PRESETS[e.target.value];
       if (!p) return;
       $("aiProtocol").value = p.protocol;
-      if (p.base_url) $("aiBaseUrl").value = p.base_url;
-      if (p.model) $("aiModel").value = p.model;
+      $("aiBaseUrl").value = p.base_url || "";
+      $("aiModel").value = p.model || "";
+      if ($("aiAuthHeader")) $("aiAuthHeader").value = "";
     });
     $("btnSaveAIKey").addEventListener("click", saveAIConfig);
     $("btnTestAIKey").addEventListener("click", testAIConnection);
@@ -5629,6 +5773,7 @@ input[type="range"]::-moz-range-thumb {
         });
         $("newUsername").value = ""; $("newDisplayName").value = ""; $("newPassword").value = "";
         showToast("新维护账号已创建", "ok");
+        refreshOrgUsers();
       } catch (e) { showToast(e.message, "err"); }
     });
     $("btnIssueApiKey").addEventListener("click", async () => {

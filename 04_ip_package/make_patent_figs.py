@@ -10,7 +10,7 @@ from matplotlib.patches import FancyBboxPatch
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-FIG_DIR = r"C:\Users\LENOVO\.gemini\antigravity\scratch\taqu-line-loss-solution\04_ip_package\figures"
+FIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures")
 os.makedirs(FIG_DIR, exist_ok=True)
 
 

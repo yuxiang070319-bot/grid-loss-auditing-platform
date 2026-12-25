@@ -43,8 +43,11 @@ def upload_file():
     if len(raw) > max_bytes:
         return jsonify({"ok": False, "error": f"文件大小超限（最大允许 {cfg.MAX_UPLOAD_MB} MB）"}), 413
 
-    step_min = int(request.form.get("step_min", 60))
-    delta_pct = float(request.form.get("delta_pct", 2.0))
+    try:
+        step_min = int(request.form.get("step_min", 60))
+        delta_pct = float(request.form.get("delta_pct", 2.0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "参数 step_min 或 delta_pct 格式非法"}), 400
     ds_name = (request.form.get("name") or f.filename).strip()
 
     try:
@@ -66,11 +69,14 @@ def webhook_push():
     """标准外部系统实时接入端点（供 TTU 边缘终端 / 用采前置机通过 X-API-Key 推送 JSON 断面）。"""
     db: Database = current_app.extensions["db"]
     body = request.get_json(silent=True)
-    if not body:
-        return jsonify({"ok": False, "error": "请求体须为标准 JSON"}), 400
+    if not isinstance(body, (dict, list)) or not body:
+        return jsonify({"ok": False, "error": "请求体须为标准 JSON 对象或数组"}), 400
     rows = body.get("records") if isinstance(body, dict) and "records" in body else (body if isinstance(body, list) else [body])
-    step_min = int(body.get("step_min", 60)) if isinstance(body, dict) else 60
-    delta_pct = float(body.get("delta_pct", 2.0)) if isinstance(body, dict) else 2.0
+    try:
+        step_min = int(body.get("step_min", 60)) if isinstance(body, dict) else 60
+        delta_pct = float(body.get("delta_pct", 2.0)) if isinstance(body, dict) else 2.0
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "参数 step_min 或 delta_pct 格式非法"}), 400
     ds_name = str(body.get("name", "TTU外部实时推送批次")) if isinstance(body, dict) else "TTU外部实时推送批次"
 
     try:
@@ -85,7 +91,7 @@ def webhook_push():
 @ingest_bp.route("/datasets", methods=["GET"])
 def list_datasets():
     db: Database = current_app.extensions["db"]
-    with db.connect() as conn:
+    with db.connect(readonly=True) as conn:
         rows = conn.execute(
             "SELECT id, name, source_type, file_ext, area_id, record_count, uploaded_by, summary_json, created_at FROM datasets ORDER BY id DESC LIMIT 100"
         ).fetchall()

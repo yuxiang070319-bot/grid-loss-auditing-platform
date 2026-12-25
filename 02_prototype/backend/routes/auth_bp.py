@@ -50,7 +50,7 @@ def register():
         return jsonify({"ok": False, "error": "注册成功但自动登录失败，请手动登录"}), 500
     token, user_info = res
     resp = jsonify({"ok": True, "token": token, "user": user_info, "message": "注册成功并已自动登录"})
-    resp.set_cookie("gridloss_token", token, httponly=True, samesite="Lax")
+    resp.set_cookie("gridloss_token", token, httponly=True, samesite="Lax", secure=request.is_secure)
     return resp, 201
 
 
@@ -69,7 +69,7 @@ def login():
         return jsonify({"ok": False, "error": "用户名或密码错误"}), 401
     token, user_info = res
     resp = jsonify({"ok": True, "token": token, "user": user_info})
-    resp.set_cookie("gridloss_token", token, httponly=True, samesite="Lax")
+    resp.set_cookie("gridloss_token", token, httponly=True, samesite="Lax", secure=request.is_secure)
     return resp
 
 
@@ -104,6 +104,7 @@ def change_password():
             g.current_user["username"],
             raw_old,
             raw_new,
+            keep_token=extract_bearer_token(),
         )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -222,6 +223,7 @@ def delete_user(user_id: int):
             if cnt <= 1:
                 return jsonify({"ok": False, "error": "系统至少需保留一名有效管理员，禁止删除最后一名管理员"}), 400
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM api_keys WHERE created_by = ?", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     db.log_audit(g.actor, "USER_DELETE", target=target["username"], detail={"deleted_id": user_id, "prev_role": target["role"]})
     return jsonify({"ok": True, "deleted_id": user_id, "username": target["username"]})
@@ -247,12 +249,15 @@ def create_api_key():
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "TTU边缘终端接入凭证"
     scope = raw_scope.strip() if isinstance(raw_scope, str) and raw_scope.strip() else "ingest,audit"
     auth_svc: AuthService = current_app.extensions["auth_service"]
-    item = auth_svc.create_api_key(
-        name=name[:64],
-        scope=scope[:128],
-        created_by_id=g.current_user["id"],
-        actor=g.actor,
-    )
+    try:
+        item = auth_svc.create_api_key(
+            name=name[:64],
+            scope=scope[:128],
+            created_by_id=g.current_user["id"],
+            actor=g.actor,
+        )
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "api_key_item": item}), 201
 
 

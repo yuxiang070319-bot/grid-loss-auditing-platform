@@ -244,7 +244,7 @@
         ctx.stroke();
 
         ctx.fillStyle = th.ink3;
-        ctx.font = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `10.5px ${FONT_STD}`;
         ctx.textAlign = "right";
         ctx.fillText(`${t * 25}%`, a.sx - 6, a.sy + 3);
       }
@@ -301,14 +301,14 @@
         if (bar.xi === 4 || bar.xi === 1 || isHit) {
           const topC = P(gx, gy, gz + 0.14);
           ctx.fillStyle = isHit ? th.ink : th.ink2;
-          ctx.font = `${isHit ? "600 11px" : "500 9.5px"} -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.font = `${isHit ? "600 11px" : "500 9.5px"} ${FONT_STD}`;
           ctx.textAlign = "center";
           ctx.fillText(`${bar.val.toFixed(1)}%`, topC.sx, topC.sy);
         }
       }
 
       // X axis labels
-      ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.font = `11px ${FONT_STD}`;
       ctx.fillStyle = th.ink2;
       ctx.textAlign = "center";
       xCats.forEach((lbl, xi) => {
@@ -323,7 +323,7 @@
         ctx.fillStyle = palette[yi % palette.length];
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx, ly - 8, 10, 10, 3) : ctx.fillRect(lx, ly - 8, 10, 10); ctx.fill();
         ctx.fillStyle = th.ink2;
-        ctx.font = "11.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `11.5px ${FONT_STD}`;
         ctx.textAlign = "left";
         ctx.fillText(lbl, lx + 15, ly + 1);
         lx += ctx.measureText(lbl).width + 32;
@@ -519,7 +519,7 @@
         const lx = cx + ox + Math.cos(a.mid) * rx * 0.62;
         const ly = cy + oy + Math.sin(a.mid) * ry * 0.62;
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `600 12px ${FONT_STD}`;
         ctx.textAlign = "center";
         ctx.fillText(`${a.s.value.toFixed(2)}%`, lx, ly + 4);
       }
@@ -633,8 +633,10 @@
       const grid = curData.grid || [[1, 2], [3, 4]];
       const xInts = curData.x_intervals_min || [30, 60, 120, 240];
       const yGrps = curData.y_groups || [];
-      let maxVal = 0;
-      grid.forEach((row) => row.forEach((v) => { if (v > maxVal) maxVal = v; }));
+      let maxVal = 0, peakRow = grid.length - 1, peakCol = grid[0].length - 1;
+      grid.forEach((row, ri) => row.forEach((v, ci) => {
+        if (v > maxVal) { maxVal = v; peakRow = ri; peakCol = ci; }
+      }));
       maxVal = Math.max(maxVal, 1);
 
       const scale = Math.min(w, h) * (w < 460 ? 0.122 : 0.140);
@@ -722,9 +724,11 @@
         ctx.stroke();
       }
 
-      // Peak height flag pin at global maximum (e.g., 16.10% at 240min · 产消剧烈)
-      const peakP = P(2.0, 1.8, maxVal * zScale);
-      const flagTop = P(2.0, 1.8, (maxVal + 2.6) * zScale);
+      // Peak height flag pin at actual global maximum grid coordinate
+      const peakX = -2.0 + (peakCol / Math.max(grid[0].length - 1, 1)) * 4.0;
+      const peakY = -1.8 + (peakRow / Math.max(grid.length - 1, 1)) * 3.6;
+      const peakP = P(peakX, peakY, maxVal * zScale);
+      const flagTop = P(peakX, peakY, (maxVal + 2.6) * zScale);
       ctx.beginPath();
       ctx.moveTo(peakP.sx, peakP.sy);
       ctx.lineTo(flagTop.sx, flagTop.sy);
@@ -773,7 +777,7 @@
       ctx.fillStyle = gBar;
       ctx.fillRect(cbX, cbY, cbW, cbH);
       ctx.fillStyle = th.ink3;
-      ctx.font = "10px -apple-system, sans-serif";
+      ctx.font = `10px ${FONT_STD}`;
       ctx.textAlign = "left"; ctx.fillText("0.4%", cbX, cbY + 19);
       ctx.textAlign = "right"; ctx.fillText(`${maxVal.toFixed(1)}%`, cbX + cbW, cbY + 19);
 
@@ -856,14 +860,14 @@
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.stroke();
         ctx.fillStyle = th.ink3;
-        ctx.font = "10.5px -apple-system, sans-serif";
+        ctx.font = `10.5px ${FONT_STD}`;
         ctx.textAlign = "right";
         ctx.fillText(v.toFixed(2) + "%", padL - 7, y + 3.5);
       }
 
       // X labels
       ctx.fillStyle = th.ink2;
-      ctx.font = "11px -apple-system, sans-serif";
+      ctx.font = `11px ${FONT_STD}`;
       ctx.textAlign = "center";
       labels.forEach((lbl, i) => ctx.fillText(lbl, xOf(i), h - 12));
 
@@ -939,7 +943,7 @@
         ctx.fillStyle = col;
         ctx.fillRect(lx, 12, 12, 3);
         ctx.fillStyle = th.ink2;
-        ctx.font = "11px -apple-system, sans-serif";
+        ctx.font = `11px ${FONT_STD}`;
         ctx.textAlign = "left";
         ctx.fillText(s.name, lx + 17, 17);
         lx += ctx.measureText(s.name).width + 36;
@@ -987,7 +991,7 @@
         const y = yOf(v);
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "right";
+        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
         ctx.fillText(v + "%", padL - 6, y + 3.5);
       });
 
@@ -1024,14 +1028,14 @@
 
         // X label
         ctx.fillStyle = row.area === "T007" ? th.accent : th.ink3;
-        ctx.font = `${row.area === "T007" ? "600 " : ""}9.5px -apple-system, sans-serif`;
+        ctx.font = `${row.area === "T007" ? "600 " : ""}9.5px ${FONT_STD}`;
         ctx.textAlign = "center";
         ctx.fillText(row.area, gx, h - 12);
       });
 
       // Legend
       ctx.fillStyle = rgba(th.ink3, 0.65); ctx.fillRect(padL, 11, 10, 8);
-      ctx.fillStyle = th.ink2; ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "left";
+      ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
       ctx.fillText("静态固定阈值 (LOAO)", padL + 14, 19);
       ctx.fillStyle = th.green; ctx.fillRect(padL + 140, 11, 10, 8);
       ctx.fillStyle = th.ink2; ctx.fillText("户数自适配动态带", padL + 154, 19);
@@ -1112,12 +1116,12 @@
         const y = yOf(v);
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.strokeStyle = th.grid; ctx.stroke();
-        ctx.fillStyle = th.ink3; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "right";
+        ctx.fillStyle = th.ink3; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "right";
         ctx.fillText(v.toFixed(1) + " kW", padL - 6, y + 3.5);
       }
 
       // X ticks
-      ctx.fillStyle = th.ink2; ctx.font = "10.5px -apple-system, sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = th.ink2; ctx.font = `10.5px ${FONT_STD}`; ctx.textAlign = "center";
       [0, 4, 8, 12, 16, 20, 24].forEach((hr) => ctx.fillText(`${hr}:00`, xOf(hr), h - 12));
 
       // 15-min positive power area + line
@@ -1163,7 +1167,7 @@
       let lx = padL;
       leg.forEach(([c, name]) => {
         ctx.fillStyle = c; ctx.fillRect(lx, 11, 10, 4);
-        ctx.fillStyle = th.ink2; ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "left";
+        ctx.fillStyle = th.ink2; ctx.font = `11px ${FONT_STD}`; ctx.textAlign = "left";
         ctx.fillText(name, lx + 14, 16);
         lx += ctx.measureText(name).width + 30;
       });
@@ -1186,6 +1190,8 @@
             ]
           }, clientX, clientY);
         }
+      } else if (opts.onHover && mx > -999) {
+        opts.onHover(null);
       }
     }
 

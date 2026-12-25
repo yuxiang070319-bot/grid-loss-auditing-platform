@@ -102,7 +102,14 @@ class AuthService:
         self.db.log_audit(actor, "USER_CREATE", target=username, detail={"role": role})
         return {"id": uid, "username": username, "role": role, "display_name": display_name or username, "created_at": now_s}
 
-    def change_password(self, user_id: int, username: str, old_password: str, new_password: str) -> bool:
+    def change_password(
+        self,
+        user_id: int,
+        username: str,
+        old_password: str,
+        new_password: str,
+        keep_token: Optional[str] = None,
+    ) -> bool:
         if not isinstance(old_password, str) or not isinstance(new_password, str) or len(new_password) < 6:
             raise ValueError("新密码长度不得少于 6 位")
         with self.db.connect(readonly=True) as conn:
@@ -110,15 +117,29 @@ class AuthService:
         if not row or not check_password_hash(row["password_hash"], old_password):
             return False
         new_hash = generate_password_hash(new_password, method="pbkdf2:sha256")
+        keep_hash = sha256_hex(keep_token) if keep_token else None
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE users SET password_hash = ? WHERE id = ?",
                 (new_hash, user_id),
             )
+            # 改密后立即吊销该用户其他终端历史会话，防止旧令牌继续有效
+            if keep_hash:
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                    (user_id, keep_hash),
+                )
+            else:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         self.db.log_audit(username, "PASSWORD_CHANGE", target=username, status="OK")
         return True
 
     def create_api_key(self, name: str, scope: str, created_by_id: int, actor: str) -> Dict:
+        allowed_scopes = {"ingest", "audit"}
+        parsed_scopes = [s.strip().lower() for s in (scope or "").split(",") if s.strip()]
+        if not parsed_scopes or any(s not in allowed_scopes for s in parsed_scopes):
+            raise ValueError("API Key 权限 scope 仅允许 ingest、audit 或其逗号组合")
+        norm_scope = ",".join(dict.fromkeys(parsed_scopes))
         raw_key = "glk_" + secrets.token_urlsafe(28)
         prefix = raw_key[:10]
         now_s = utc_now_iso()
@@ -128,16 +149,16 @@ class AuthService:
                 INSERT INTO api_keys (name, key_prefix, key_hash, scope, created_by, is_active, created_at)
                 VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
-                (name.strip() or "外部接入凭证", prefix, sha256_hex(raw_key), scope, created_by_id, now_s),
+                (name.strip() or "外部接入凭证", prefix, sha256_hex(raw_key), norm_scope, created_by_id, now_s),
             )
             kid = cur.lastrowid
-        self.db.log_audit(actor, "APIKEY_CREATE", target=name, detail={"key_id": kid, "scope": scope})
+        self.db.log_audit(actor, "APIKEY_CREATE", target=name, detail={"key_id": kid, "scope": norm_scope})
         return {
             "id": kid,
             "name": name,
             "key_prefix": prefix,
             "api_key": raw_key,  # 仅在创建时返回一次明文，库内仅存哈希
-            "scope": scope,
+            "scope": norm_scope,
             "created_at": now_s,
         }
 

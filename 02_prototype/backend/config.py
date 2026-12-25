@@ -27,6 +27,10 @@ def _load_or_create_secret(runtime_dir: Path) -> str:
             return val
     val = secrets.token_hex(32)
     key_file.write_text(val, encoding="utf-8")
+    try:
+        os.chmod(key_file, 0o600)
+    except OSError:
+        pass
     return val
 
 

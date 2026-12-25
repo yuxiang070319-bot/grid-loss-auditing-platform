@@ -10,6 +10,11 @@ from ..db import Database, utc_now_iso
 audit_bp = Blueprint("audit_bp", __name__, url_prefix="/api/v1/audit")
 
 
+def _json_dict() -> dict:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 @audit_bp.route("/health", methods=["GET"])
 def health():
     db: Database = current_app.extensions["db"]
@@ -73,40 +78,49 @@ def charts_3d():
 
 @audit_bp.route("/simulate/meter", methods=["POST"])
 def sim_meter():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     eng: AnalyticsEngine = current_app.extensions["analytics"]
-    data = eng.simulate_meter(
-        meter_id=str(body.get("meter_id", "")),
-        step_min=int(body.get("step_min", 60)),
-        delta_pct=float(body.get("delta_pct", 2.0)),
-    )
+    try:
+        data = eng.simulate_meter(
+            meter_id=str(body.get("meter_id", "")),
+            step_min=int(body.get("step_min", 60)),
+            delta_pct=float(body.get("delta_pct", 2.0)),
+        )
+    except (TypeError, ValueError) as e:
+        return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
     return jsonify({"ok": True, **data})
 
 
 @audit_bp.route("/simulate/symmetry", methods=["POST"])
 def sim_symmetry():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     eng: AnalyticsEngine = current_app.extensions["analytics"]
-    data = eng.simulate_symmetry_fault(
-        area_code=str(body.get("area", "T003")),
-        lam0_pct=float(body.get("lambda_pct", 5.0)),
-        step_min=int(body.get("step_min", 60)),
-        consumer_op=str(body.get("consumer_operator", "rect_left")),
-        phase_shift_min=int(body.get("phase_shift_min", 0)),
-    )
+    try:
+        data = eng.simulate_symmetry_fault(
+            area_code=str(body.get("area", "T003")),
+            lam0_pct=float(body.get("lambda_pct", 5.0)),
+            step_min=int(body.get("step_min", 60)),
+            consumer_op=str(body.get("consumer_operator", "rect_left")),
+            phase_shift_min=int(body.get("phase_shift_min", 0)),
+        )
+    except (TypeError, ValueError) as e:
+        return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
     return jsonify({"ok": True, **data})
 
 
 @audit_bp.route("/simulate/triage", methods=["POST"])
 def sim_triage():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     eng: AnalyticsEngine = current_app.extensions["analytics"]
-    data = eng.simulate_triage(
-        area_code=str(body.get("area", "T007")),
-        scenario=str(body.get("scenario", "cross_day_shift")),
-        magnitude_pct=float(body.get("magnitude_pct", 1.5)),
-        lam0_pct=float(body.get("lambda_pct", 5.0)),
-    )
+    try:
+        data = eng.simulate_triage(
+            area_code=str(body.get("area", "T007")),
+            scenario=str(body.get("scenario", "cross_day_shift")),
+            magnitude_pct=float(body.get("magnitude_pct", 1.5)),
+            lam0_pct=float(body.get("lambda_pct", 5.0)),
+        )
+    except (TypeError, ValueError) as e:
+        return jsonify({"ok": False, "error": f"仿真参数非法：{e}"}), 400
     return jsonify({"ok": True, **data})
 
 
@@ -194,6 +208,9 @@ def list_alerts():
 @require_auth(roles=("admin", "engineer", "viewer"), allow_api_key_scope="audit")
 def list_logs():
     db: Database = current_app.extensions["db"]
-    limit = int(request.args.get("limit", 60))
+    try:
+        limit = int(request.args.get("limit", 60))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "查询参数 limit 必须为整数"}), 400
     action = request.args.get("action")
     return jsonify({"ok": True, "logs": db.query_logs(limit=limit, action=action)})

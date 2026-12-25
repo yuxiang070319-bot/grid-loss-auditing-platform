@@ -274,6 +274,97 @@ class TestStressAndSecurityV2(unittest.TestCase):
         self.assertGreaterEqual(al_body["summary"]["critical_count"], 3)
         self.assertGreaterEqual(len(al_body["alerts"]), 6)
 
+    def test_06_bugfix_regression_contracts_fk_validation_and_docker_host(self):
+        import openpyxl
+        from backend.ai_service import _is_local_or_private_url
+
+        adm_tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
+        adm_hdr = {"Authorization": f"Bearer {adm_tok}"}
+
+        # 1) 删除曾签发过 API Key 的员工账号必须返回 200（不可 500 外键冲突），且其 API Key 同步失效
+        reg = self.client.post("/api/v1/auth/register", json={"username": "emp_with_key", "password": "EmpKeyPass123"}).get_json()
+        emp_id = reg["user"]["id"]
+        emp_hdr = {"Authorization": f"Bearer {reg['token']}"}
+        rk = self.client.post("/api/v1/auth/api-keys", headers=emp_hdr, json={"name": "emp-ttu-key", "scope": "ingest,audit"})
+        self.assertEqual(rk.status_code, 201)
+        emp_api_key = rk.get_json()["api_key_item"]["api_key"]
+
+        # 非法 scope 必须返回 400
+        self.assertEqual(
+            self.client.post("/api/v1/auth/api-keys", headers=emp_hdr, json={"name": "bad-scope", "scope": "*"}).status_code,
+            400,
+        )
+
+        # 改密时，同账号其他登录会话立即失效
+        tok_other = self.client.post("/api/v1/auth/login", json={"username": "emp_with_key", "password": "EmpKeyPass123"}).get_json()["token"]
+        self.assertEqual(
+            self.client.post("/api/v1/auth/change-password", headers=emp_hdr, json={"old_password": "EmpKeyPass123", "new_password": "EmpKeyPass456"}).status_code,
+            200,
+        )
+        self.assertEqual(self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok_other}"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/auth/me", headers=emp_hdr).status_code, 200)
+
+        # 管理员二次认证删除该员工成功且其 API Key 被同步撤销
+        r_del = self.client.delete(f"/api/v1/auth/users/{emp_id}", headers=adm_hdr, json={"admin_password": "GridLoss@2026"})
+        self.assertEqual(r_del.status_code, 200)
+        r_wh = self.client.post(
+            "/api/v1/ingest/webhook",
+            headers={"X-API-Key": emp_api_key},
+            json={"records": [{"area_id": "T003", "meter_id": "M1", "power_series": [1.0] * 96}]},
+        )
+        self.assertEqual(r_wh.status_code, 401)
+
+        # 2) 前后端契约字段对齐：simulate/triage 与 upload summary
+        r_tri = self.client.post("/api/v1/audit/simulate/triage", json={"area": "T007", "scenario": "true_theft", "magnitude_pct": 2.0})
+        self.assertEqual(r_tri.status_code, 200)
+        tj = r_tri.get_json()
+        self.assertEqual(tj["status"], "CONFIRMED_TRUE_ANOMALY")
+        self.assertEqual(tj["verdict"], "TRUE_ANOMALY_DISPATCH")
+        for k in ("action", "reason", "band_1d_pp", "band_3d_pp", "lam_3d_pct", "lam_3d_telescoping_pct"):
+            self.assertIn(k, tj)
+            self.assertIsNotNone(tj[k])
+
+        tpl = self.client.get("/api/v1/ingest/template").data
+        r_up = self.client.post(
+            "/api/v1/ingest/upload",
+            headers=adm_hdr,
+            data={"file": (io.BytesIO(tpl), "tpl.csv")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 201)
+        sm = r_up.get_json()["dataset"]["summary"]
+        self.assertEqual(sm["total_ref_pos_kwh"], sm["total_ref_kwh"])
+        self.assertEqual(sm["mode_a_point_saving_pct"], sm["mode_a_net_saving_pct"])
+
+        # 3) 非法参数与畸形载荷全部优雅返回 400（严禁 500 崩溃）
+        self.assertEqual(self.client.post("/api/v1/audit/simulate/symmetry", json={"step_min": 45}).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/audit/simulate/symmetry", json={"lambda_pct": 100}).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/audit/simulate/meter", json={"step_min": "abc"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/audit/simulate/triage", json={"scenario": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get("/api/v1/audit/logs?limit=abc", headers=adm_hdr).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/ingest/webhook", headers=adm_hdr, json=[1, 2, 3]).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/ai/analyze", json=[1, 2, 3]).status_code, 400)
+        self.assertEqual(self.client.post("/api/simulate_meter", json={"step_min": "bad"}).status_code, 400)
+
+        # 空 Excel 表格安全拦截 400
+        wb = openpyxl.Workbook()
+        xbuf = io.BytesIO()
+        wb.save(xbuf)
+        xbuf.seek(0)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/ingest/upload",
+                headers=adm_hdr,
+                data={"file": (xbuf, "empty.xlsx")},
+                content_type="multipart/form-data",
+            ).status_code,
+            400,
+        )
+
+        # 4) Docker 宿主机本地大模型网关应被隐私锁识别为本地网段
+        self.assertTrue(_is_local_or_private_url("http://host.docker.internal:11434/v1"))
+        self.assertFalse(_is_local_or_private_url("https://api.openai.com/v1"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

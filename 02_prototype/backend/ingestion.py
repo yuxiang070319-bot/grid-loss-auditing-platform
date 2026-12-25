@@ -59,9 +59,25 @@ def _pad_96_or_97_to_113(arr: np.ndarray) -> np.ndarray:
     raise ValueError(f"单条功率序列点数必须为 96、97 或 113（15 min 步长），当前收到 {n} 点")
 
 
+def _safe_float(val: Any, ctx_label: str) -> float:
+    if val is None or (isinstance(val, str) and val.strip() == ""):
+        raise ValueError(f"{ctx_label} 含非法空值或 NaN，按系统安全门控拒绝不安全插补")
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"{ctx_label} 含非数值内容 '{val}'，按系统安全门控拒绝导入")
+    if not np.isfinite(num):
+        raise ValueError(f"{ctx_label} 含非法空值或 NaN，按系统安全门控拒绝不安全插补")
+    return num
+
+
 def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise ValueError("数据记录必须为对象列表")
     records = []
     for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"第 {idx+1} 条记录必须为 JSON 对象")
         area_id = str(row.get("area_id") or row.get("area") or row.get("台区") or row.get("台区编号") or "CUSTOM_AREA").strip()
         meter_id = str(row.get("meter_id") or row.get("user_id") or row.get("user") or row.get("户号") or row.get("表号") or f"M{idx+1:04d}").strip()
         date_str = str(row.get("date") or row.get("日期") or utc_now_iso()[:10]).strip()
@@ -71,24 +87,25 @@ def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         elif user_type in ("0", "ordinary", "普通用户", "普通居民用户"):
             user_type = "普通居民用户"
 
+        ctx_lbl = f"记录 {meter_id} ({date_str})"
         if "p_net_ext" in row and isinstance(row["p_net_ext"], list):
-            p_raw = np.array([float(x) for x in row["p_net_ext"]], dtype=np.float64)
+            p_raw = np.array([_safe_float(x, ctx_lbl) for x in row["p_net_ext"]], dtype=np.float64)
         elif "power_series" in row and isinstance(row["power_series"], list):
-            p_raw = np.array([float(x) for x in row["power_series"]], dtype=np.float64)
+            p_raw = np.array([_safe_float(x, ctx_lbl) for x in row["power_series"]], dtype=np.float64)
         else:
             # 识别 P_0..P_112 或 P_00_00..P_23_45 列
-            p_cols = [k for k in row.keys() if k and (k.startswith("P_") or k.startswith("p_"))]
+            p_cols = [k for k in row.keys() if isinstance(k, str) and (k.startswith("P_") or k.startswith("p_"))]
             if not p_cols:
                 raise ValueError(f"第 {idx+1} 行未找到功率序列列（需包含 P_0..P_95/P_112 或 p_net_ext 数组）")
             # 尽量按数值索引或时标顺序排序
             def sort_key(col_name: str):
                 parts = col_name.split("_")[1:]
                 try:
-                    return tuple(int(p) for p in parts)
+                    return (0,) + tuple(int(p) for p in parts)
                 except ValueError:
-                    return (col_name,)
+                    return (1, col_name)
             p_cols.sort(key=sort_key)
-            p_raw = np.array([float(row[k]) for k in p_cols], dtype=np.float64)
+            p_raw = np.array([_safe_float(row[k], ctx_lbl) for k in p_cols], dtype=np.float64)
 
         if not np.all(np.isfinite(p_raw)):
             raise ValueError(f"记录 {meter_id} ({date_str}) 含非法空值或 NaN，按系统安全门控拒绝不安全插补")
@@ -96,7 +113,7 @@ def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         ext_len_orig = len(p_raw)
         p_ext = _pad_96_or_97_to_113(p_raw)
         reg_pos = row.get("register_kwh_pos")
-        reg_pos = float(reg_pos) if reg_pos not in (None, "", "null") else None
+        reg_pos = _safe_float(reg_pos, f"{ctx_lbl} 寄存器表码") if reg_pos not in (None, "", "null") else None
         records.append({
             "area_id": area_id,
             "meter_id": meter_id,
@@ -163,15 +180,20 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
 
     if ext == ".xlsx":
         wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
-        ws = wb.active
-        it = ws.iter_rows(values_only=True)
-        header = [str(c).strip() if c is not None else "" for c in next(it)]
-        rows = []
-        for vals in it:
-            if not any(v is not None for v in vals):
-                continue
-            rows.append({header[i]: vals[i] for i in range(min(len(header), len(vals))) if header[i]})
-        wb.close()
+        try:
+            ws = wb.active
+            it = ws.iter_rows(values_only=True)
+            first_row = next(it, None)
+            if first_row is None:
+                raise ValueError("Excel 工作表为空，未检测到表头")
+            header = [str(c).strip() if c is not None else "" for c in first_row]
+            rows = []
+            for vals in it:
+                if not any(v is not None for v in vals):
+                    continue
+                rows.append({header[i]: vals[i] for i in range(min(len(header), len(vals))) if header[i]})
+        finally:
+            wb.close()
         return ext, _parse_rows_to_records(rows)
 
     if ext == ".xls":
@@ -190,7 +212,10 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
         text = _decode_text_auto(raw_bytes)
         if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
             raise ValueError("出于本地安全防护，拒绝含外部实体声明的 XML 文件")
-        root = ET.fromstring(text)
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as exc:
+            raise ValueError(f"XML 语法解析失败：{exc}") from None
         rows = []
         nodes = root.findall(".//record") or root.findall(".//meter") or root.findall(".//row") or list(root)
         for node in nodes:
@@ -199,7 +224,10 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
                 tag = child.tag.split("}")[-1]
                 val = (child.text or "").strip()
                 if tag in ("p_net_ext", "power_series") and ("," in val or "[" in val):
-                    row[tag] = json.loads(val) if val.startswith("[") else [float(x) for x in val.split(",") if x.strip()]
+                    try:
+                        row[tag] = json.loads(val) if val.startswith("[") else [float(x) for x in val.split(",") if x.strip()]
+                    except (ValueError, json.JSONDecodeError) as exc:
+                        raise ValueError(f"XML 节点 {tag} 数值格式非法：{exc}") from None
                 else:
                     row[tag] = val
             if row:
@@ -209,7 +237,10 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
     if ext == ".zip":
         inner_allowed = allowed_exts - {".zip"}
         merged: List[Dict[str, Any]] = []
+        max_uncompressed = 50 * 1024 * 1024
+        max_entries = 200
         total_uncompressed = 0
+        file_count = 0
         with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -219,10 +250,19 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
                     continue
                 if Path(norm).suffix.lower() not in inner_allowed:
                     continue
-                total_uncompressed += info.file_size
-                if total_uncompressed > 50 * 1024 * 1024:
+                file_count += 1
+                if file_count > max_entries:
+                    raise ValueError(f"压缩包内文件数超限（最大允许 {max_entries} 个）")
+                remaining = max_uncompressed - total_uncompressed
+                if remaining <= 0 or info.file_size > remaining:
                     raise ValueError("压缩包解压总量超限（最大允许 50 MB）")
-                _, sub_recs = parse_uploaded_bytes(os.path.basename(norm), zf.read(info), inner_allowed)
+                # 按实际解压流限量读取，防止恶意伪造 ZIP file_size 头实施压缩炸弹攻击
+                with zf.open(info, "r") as member:
+                    sub_bytes = member.read(remaining + 1)
+                if len(sub_bytes) > remaining:
+                    raise ValueError("压缩包实际解压总量超限（最大允许 50 MB）")
+                total_uncompressed += len(sub_bytes)
+                _, sub_recs = parse_uploaded_bytes(os.path.basename(norm), sub_bytes, inner_allowed)
                 merged.extend(sub_recs)
         if not merged:
             raise ValueError("ZIP 压缩包内未找到受支持的台区数据文件")
@@ -233,6 +273,10 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
 
 def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60, delta_pct: float = 2.0) -> Dict[str, Any]:
     """对上传或外部推送的整批表计数据自动执行 SDK 批量求积与降频审计汇总。"""
+    if step_min not in (15, 30, 60, 120, 240):
+        raise ValueError("评估步长 step_min 仅支持 15 / 30 / 60 / 120 / 240 分钟")
+    if not np.isfinite(delta_pct) or delta_pct <= 0.0 or delta_pct > 100.0:
+        raise ValueError("误差门限 delta_pct 须位于 (0, 100] 区间内")
     enc = BoundaryAdaptiveEncoder()
     rec_eng = MasterReconstructor()
 
@@ -287,15 +331,19 @@ def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60,
         })
 
     base_pts = n * DAY_STEPS
+    total_ref_pos_r = round(total_ref_pos, 3)
+    mode_a_save_r = round((1.0 - a_pts_sum / max(base_pts, 1)) * 100.0, 2)
     return {
         "record_count": n,
         "step_min": step_min,
         "delta_pct": delta_pct,
-        "total_ref_pos_kwh": round(total_ref_pos, 3),
+        "total_ref_pos_kwh": total_ref_pos_r,
+        "total_ref_kwh": total_ref_pos_r,
         "total_ref_neg_kwh": round(total_ref_neg, 3),
         "coarse_p95_err_pct": round(float(np.percentile(coarse_errs, 95)), 4),
         "mode_a_trigger_rate_pct": round(a_triggers / max(n, 1) * 100.0, 2),
-        "mode_a_point_saving_pct": round((1.0 - a_pts_sum / max(base_pts, 1)) * 100.0, 2),
+        "mode_a_point_saving_pct": mode_a_save_r,
+        "mode_a_net_saving_pct": mode_a_save_r,
         "mode_a_max_err_pct": round(float(max(a_errs)), 4),
         "mode_b_point_saving_pct": round((1.0 - (b_pts_sum + n) / max(base_pts, 1)) * 100.0, 2),
         "mode_b_max_err_pct": float(f"{max(b_errs):.2e}"),

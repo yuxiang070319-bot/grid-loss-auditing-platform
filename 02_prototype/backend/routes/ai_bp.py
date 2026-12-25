@@ -8,6 +8,11 @@ from ..auth import require_auth
 ai_bp = Blueprint("ai_bp", __name__, url_prefix="/api/v1/ai")
 
 
+def _json_dict() -> dict:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 @ai_bp.route("/providers", methods=["GET"])
 def list_providers():
     """暴露标准外部大模型厂商预设清单与受支持协议列表（绝不含任何 API Key）。"""
@@ -30,7 +35,7 @@ def get_config():
 @ai_bp.route("/config", methods=["POST"])
 @require_auth(roles=("admin", "engineer"))
 def save_config():
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     svc: AIService = current_app.extensions["ai_service"]
     provider = str(body.get("provider", "openai_compatible")).strip() or "openai_compatible"
     preset = PROVIDER_PRESETS.get(provider.lower())
@@ -74,7 +79,7 @@ def clear_key():
 @require_auth(roles=("admin", "engineer"))
 def test_connection():
     """安全连通性探活测试（绝不泄露 Key；未配 Key 时清晰提示当前为离线专家规则引擎模式）。"""
-    body = request.get_json(silent=True) or {}
+    body = _json_dict()
     svc: AIService = current_app.extensions["ai_service"]
     try:
         res = svc.test_connection(
@@ -94,12 +99,18 @@ def test_connection():
 @ai_bp.route("/analyze", methods=["POST"])
 def analyze():
     """支持已登录用户或演示会话调用；如传入临时 override 参数仅用于当次请求，不落盘。"""
-    body = request.get_json(silent=True) or {}
+    raw_body = request.get_json(silent=True)
+    if raw_body is not None and not isinstance(raw_body, dict):
+        return jsonify({"ok": False, "error": "请求体须为 JSON 对象"}), 400
+    body = raw_body or {}
+    ctx = body.get("context")
+    if ctx is not None and not isinstance(ctx, dict):
+        return jsonify({"ok": False, "error": "参数 context 须为 JSON 对象"}), 400
     svc: AIService = current_app.extensions["ai_service"]
     actor = getattr(g, "actor", "workspace_user")
     try:
         res = svc.analyze(
-            context=body.get("context") or {},
+            context=ctx or {},
             question=str(body.get("question", "")),
             actor=actor,
             override_key=body.get("api_key"),

@@ -157,7 +157,9 @@ class AnalyticsEngine:
 
     def simulate_meter(self, meter_id: str, step_min: int = 60, delta_pct: float = 2.0, custom_record: Dict | None = None) -> Dict[str, Any]:
         if step_min not in (30, 60, 120, 240):
-            step_min = 60
+            raise ValueError("步长 step_min 仅支持 30 / 60 / 120 / 240 分钟")
+        if not np.isfinite(delta_pct) or delta_pct <= 0.0 or delta_pct > 100.0:
+            raise ValueError("误差阈值 delta_pct 须位于 (0, 100] 区间内")
         rec = custom_record or next((m for m in self.demo["sample_meters"] if m["id"] == meter_id), self.demo["sample_meters"][0])
         p_net = np.array(rec["p_net_ext"], dtype=np.float32)
         buf = MeterDayRingBuffer(rec.get("user") or rec.get("meter_id", "M0"), rec["date"], p_net)
@@ -213,6 +215,14 @@ class AnalyticsEngine:
         }
 
     def simulate_symmetry_fault(self, area_code: str = "T003", lam0_pct: float = 5.0, step_min: int = 60, consumer_op: str = "rect_left", phase_shift_min: int = 0) -> Dict[str, Any]:
+        if step_min not in (30, 60, 120, 240):
+            raise ValueError("步长 step_min 仅支持 30 / 60 / 120 / 240 分钟")
+        if not np.isfinite(lam0_pct) or lam0_pct <= 0.0 or lam0_pct >= 50.0:
+            raise ValueError("真实线损率 lambda_pct 须位于 (0, 50) 区间内")
+        if consumer_op not in ("rect_left", "trapz", "mode_b"):
+            raise ValueError("售电侧算子 consumer_operator 仅支持 rect_left / trapz / mode_b")
+        if abs(phase_shift_min) > 120:
+            raise ValueError("相位偏移 phase_shift_min 须位于 [-120, 120] 分钟内")
         area_obj = next((a for a in self.demo["demo_areas"] if a["area"] == area_code), self.demo["demo_areas"][0])
         day0 = area_obj["days_5"][0]
         pc = np.array(day0["p_pos_ext"], dtype=np.float64)
@@ -229,7 +239,8 @@ class AnalyticsEngine:
         nm_s = _compute_center_nodes(ps, s)
         es_hat = float(nm_s @ trapz_weights(len(nm_s), dt_h))
 
-        pc_shifted = np.roll(pc, -1) if phase_shift_min != 0 else pc
+        shift_steps = int(round(phase_shift_min / 15.0))
+        pc_shifted = np.roll(pc, -shift_steps) if shift_steps != 0 else pc
         nm_c = _compute_center_nodes(pc_shifted, s)
         if consumer_op == "rect_left":
             ec_hat = float(nm_c[:-1].sum() * dt_h)
@@ -267,6 +278,12 @@ class AnalyticsEngine:
         }
 
     def simulate_triage(self, area_code: str = "T007", scenario: str = "cross_day_shift", magnitude_pct: float = 1.5, lam0_pct: float = 5.0) -> Dict[str, Any]:
+        if scenario not in ("cross_day_shift", "neg_loss_shift", "true_theft"):
+            raise ValueError("异常工况 scenario 仅支持 cross_day_shift / neg_loss_shift / true_theft")
+        if not np.isfinite(magnitude_pct) or magnitude_pct < 0.0 or magnitude_pct > 50.0:
+            raise ValueError("扰动幅度 magnitude_pct 须位于 [0, 50] 区间内")
+        if not np.isfinite(lam0_pct) or lam0_pct <= 0.0 or lam0_pct >= 50.0:
+            raise ValueError("基准线损率 lambda_pct 须位于 (0, 50) 区间内")
         area_obj = next((a for a in self.demo["demo_areas"] if a["area"] == area_code), self.demo["demo_areas"][0])
         lam0 = lam0_pct / 100.0
         days3 = area_obj["days_5"][:3]
@@ -291,9 +308,36 @@ class AnalyticsEngine:
                 ec_3d[i] *= (1.0 - ratio)
 
         daily_lams = [round((es_3d[i] - ec_3d[i]) / es_3d[i] * 100.0, 4) for i in range(3)]
-        res = self.triage.triage_area_day(lam_baseline_pct=lam0_pct, supply_3d_kwh=es_3d, consumer_3d_kwh=ec_3d, n_eff_households=area_obj["median_nhh"], eps_c_boundary_pct=eps_c_day0)
+        telescoping_3d_thresh_pp = 0.35
+        single_day_alert_floor_pp = 0.50
+        res = self.triage.triage_area_day(
+            lam_baseline_pct=lam0_pct,
+            supply_3d_kwh=es_3d,
+            consumer_3d_kwh=ec_3d,
+            n_eff_households=area_obj["median_nhh"],
+            eps_c_boundary_pct=eps_c_day0,
+            telescoping_3d_thresh_pp=telescoping_3d_thresh_pp,
+            single_day_alert_floor_pp=single_day_alert_floor_pp,
+        )
+        verdict_map = {
+            "NORMAL_OR_WITHIN_BAND": "NORMAL",
+            "CROSS_DAY_SHIFT_FALSE_ALARM": "FALSE_ALARM_CROSS_DAY_SHIFT",
+            "CONFIRMED_TRUE_ANOMALY": "TRUE_ANOMALY_DISPATCH",
+        }
+        band_1d_pp = round(max(float(res["dynamic_band_pp"]), single_day_alert_floor_pp), 4)
         res.update({
-            "area": area_code, "area_desc": area_obj["desc"], "median_nhh": area_obj["median_nhh"],
-            "dates_3d": dates_3d, "daily_lams_pct": daily_lams, "single_day_legacy_alarm": bool(res["dev_1d_pp"] > 0.50),
+            "area": area_code,
+            "area_desc": area_obj["desc"],
+            "median_nhh": area_obj["median_nhh"],
+            "dates_3d": dates_3d,
+            "daily_lams_pct": daily_lams,
+            "lam_baseline_pct": lam0_pct,
+            "lam_1d_pct": res["lam_day_pct"],
+            "lam_3d_pct": res["lam_3d_telescoping_pct"],
+            "band_1d_pp": band_1d_pp,
+            "band_3d_pp": telescoping_3d_thresh_pp,
+            "verdict": verdict_map.get(res["status"], "NORMAL"),
+            "action": res["reason"],
+            "single_day_legacy_alarm": bool(res["dev_1d_pp"] > single_day_alert_floor_pp),
         })
         return res

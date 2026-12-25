@@ -10,7 +10,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn, nsdecls
 
-DOC_DIR = r"C:\Users\LENOVO\.gemini\antigravity\scratch\taqu-line-loss-solution\03_solution_doc"
+DOC_DIR = os.path.dirname(os.path.abspath(__file__))
 MD_PATH = os.path.join(DOC_DIR, "低压台区线损双侧对称计量与边界感知自适应降频技术解决方案.md")
 DOCX_PATH = os.path.join(DOC_DIR, "低压台区线损双侧对称计量与边界感知自适应降频技术解决方案.docx")
 

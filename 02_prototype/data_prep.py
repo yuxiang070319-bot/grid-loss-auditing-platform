@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pandas as pd
 
-ROOT = r"C:\Users\LENOVO\.gemini\antigravity\scratch\taqu-line-loss-solution"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CACHE = os.path.join(ROOT, "data_cache", "china_ext.npz")
 OUT = os.path.join(ROOT, "02_prototype", "app", "demo_dataset.json")
 

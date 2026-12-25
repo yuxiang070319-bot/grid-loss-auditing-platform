@@ -173,8 +173,8 @@ python 02_prototype/app/server.py
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `GRIDLOSS_HOST` | `127.0.0.1` | 后端监听地址（局域网部署可设为 `0.0.0.0`） |
-| `GRIDLOSS_PORT` | `5058` | 后端监听端口 |
+| `GRIDLOSS_HOST` | `127.0.0.1` | 后端监听地址（Docker/局域网部署设为 `0.0.0.0`） |
+| `GRIDLOSS_PORT` | `5058`（Docker 容器默认 `5050`） | 后端监听端口（本地直跑默认 `5058`，`Dockerfile`/`docker-compose.yml` 默认 `5050`） |
 | `GRIDLOSS_SECRET_KEY` | 自动生成至 `runtime_data/.secret_key` | Flask 会话签名密钥（建议 ≥ 32 字符高熵随机串） |
 | `GRIDLOSS_ADMIN_USER` | `admin` | 首次初始化的管理员用户名 |
 | `GRIDLOSS_ADMIN_PASS` | `GridLoss@2026` | 首次初始化的管理员口令 |
@@ -334,7 +334,10 @@ python 02_prototype/tests/test_sdk.py
 # 2. 运行 V2 后端全链路集成测试（鉴权、RBAC、CSV/XLSX/JSON 上传、安全拦截、Webhook、AI 脱敏、3D 图表）
 python 02_prototype/tests/test_backend_full.py
 
-# 3. 重跑中德双底库 V1–V4 全量实测验证（需本地存在 data_cache/ 原始数据文件）
+# 3. 运行高并发压力测试与安全回归测试（40 线程 WAL 并发、429/503 限流背压、全格式接入、契约与参数校验）
+python 02_prototype/tests/test_stress_and_security.py
+
+# 4. 重跑中德双底库 V1–V4 全量实测验证（需本地存在 data_cache/ 原始数据文件）
 python 01_verification/run_solution_verification.py
 ```
 

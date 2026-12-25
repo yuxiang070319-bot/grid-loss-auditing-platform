@@ -249,17 +249,19 @@ def _is_localhost_url(url: str) -> bool:
         "https://127.0.0.1",
         "https://localhost",
         "http://[::1]",
+        "http://host.docker.internal",
+        "https://host.docker.internal",
     ))
 
 
 def _is_local_or_private_url(url: str) -> bool:
-    """判定目标端点是否位于本机回环或局域网私有网段（用于纯本地隐私锁防数据外传云端）。"""
+    """判定目标端点是否位于本机回环、Docker 宿主机网关或局域网私有网段（用于纯本地隐私锁防数据外传云端）。"""
     try:
         parsed = urllib.parse.urlparse((url or "").strip())
         host = (parsed.hostname or "").strip().lower()
         if not host:
             return False
-        if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+        if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal", "host.containers.internal") or host.endswith(".local"):
             return True
         ip = ipaddress.ip_address(host)
         return bool(ip.is_loopback or ip.is_private)
@@ -764,10 +766,32 @@ class AIService:
         }
 
     def _rule_based_expert_report(self, context: Dict[str, Any], question: str) -> str:
-        area = context.get("area_id") or context.get("area") or "目标台区"
-        err_pct = context.get("coarse_p95_err_pct", context.get("coarse_uncomp_err_pct", 0.0))
-        save_a = context.get("mode_a_point_saving_pct", 67.03)
-        save_b = context.get("mode_b_point_saving_pct", 86.46)
+        ctx = context if isinstance(context, dict) else {}
+        meter_sim = ctx.get("meter_sim") if isinstance(ctx.get("meter_sim"), dict) else {}
+        latest_ds = ctx.get("latest_dataset") if isinstance(ctx.get("latest_dataset"), dict) else {}
+        ds_sum = latest_ds.get("summary") if isinstance(latest_ds.get("summary"), dict) else {}
+        area = (
+            ctx.get("area_id")
+            or ctx.get("area")
+            or latest_ds.get("area_id")
+            or (meter_sim.get("meter") or {}).get("area")
+            or "目标台区"
+        )
+        err_pct = ctx.get(
+            "coarse_p95_err_pct",
+            ctx.get(
+                "coarse_uncomp_err_pct",
+                ds_sum.get("coarse_p95_err_pct", meter_sim.get("coarse_uncomp_err_pct", 0.0)),
+            ),
+        )
+        save_a = ctx.get(
+            "mode_a_point_saving_pct",
+            ds_sum.get("mode_a_point_saving_pct", (meter_sim.get("modes") or {}).get("mode_a", {}).get("saving_pct", 67.03)),
+        )
+        save_b = ctx.get(
+            "mode_b_point_saving_pct",
+            ds_sum.get("mode_b_point_saving_pct", (meter_sim.get("modes") or {}).get("mode_b", {}).get("saving_pct", 86.46)),
+        )
         lines = [
             f"【内置配网计量专家引擎诊断 · {area}】",
             f"1. 关注问题：{question or '台区线损降频策略与异常风险综合研判'}",
