@@ -228,6 +228,7 @@ body {
 
 html {
   font-size: 16px;
+  scroll-padding-top: 72px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -495,8 +496,8 @@ code {
 }
 
 .status-chip {
-  height: 29px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
@@ -544,8 +545,8 @@ code {
 }
 
 .user-pill {
-  height: 29px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
@@ -566,8 +567,8 @@ code {
 }
 
 .icon-btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   display: inline-flex;
   align-items: center;
@@ -577,6 +578,7 @@ code {
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   font-size: 13px;
+  flex-shrink: 0;
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 140ms var(--ease-out);
 }
 
@@ -670,6 +672,10 @@ code {
   margin-bottom: 12px;
 }
 
+.card-head > div {
+  min-width: 0;
+}
+
 .card-title {
   font-size: 14px;
   font-weight: 600;
@@ -684,6 +690,7 @@ code {
   letter-spacing: 0.01em;
   color: var(--ink-2);
   margin-top: 2px;
+  text-wrap: pretty;
 }
 
 .kpi-grid {
@@ -754,26 +761,54 @@ code {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  align-items: stretch;
 }
 
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+  align-items: stretch;
 }
 
 .grid-2-1 {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .grid-1-2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+}
+
+/* 同排双卡/三卡内部统一纵轴对齐，保证同行 ECharts 画布上下基线严格齐平 */
+.grid-2 > .card,
+.grid-3 > .card,
+.grid-2-1 > .card,
+.grid-1-2 > .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.grid-2 > .card > .chart-canvas-wrap,
+.grid-3 > .card > .chart-canvas-wrap {
+  margin-top: auto;
+}
+
+#view-charts3d .grid-2 > .card > .card-head {
+  min-height: 54px;
+}
+
+#modeCompareGrid > .card > .card-head {
+  min-height: 40px;
+}
+
+#modeCompareGrid > .card > .meta-kv {
+  margin-top: auto;
 }
 
 /* --------------------------------------------------------------------------
@@ -1554,8 +1589,116 @@ input[type="range"]::-moz-range-thumb {
   line-height: 1.45;
   color: var(--ink-2);
   display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.log-actor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* 补齐动态组件标准样式：键值列表、对比子卡、AI 报告正文、契约维度与悬浮提示 */
+.sub-card {
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.meta-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+}
+
+.meta-kv > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.4;
+}
+
+.meta-kv > div > span {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.meta-kv > div > strong {
+  color: var(--ink);
+  font-weight: 600;
+  text-align: right;
+}
+
+.ds-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.ai-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-pre {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.dim-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.dim-desc {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.tt-title {
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.tt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 /* --------------------------------------------------------------------------
@@ -2100,6 +2243,10 @@ input[type="range"]::-moz-range-thumb {
   }
 
   .status-chip {
+    padding: 0 9px;
+  }
+
+  .status-chip #runtimeChipText {
     display: none;
   }
 
@@ -2152,14 +2299,16 @@ input[type="range"]::-moz-range-thumb {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink-2);
   cursor: pointer;
-  transition: transform 100ms ease-out, border-color 180ms ease, background-color 180ms ease;
+  flex-shrink: 0;
+  transition: transform 100ms ease-out, border-color 180ms ease, background-color 180ms ease, color 180ms ease;
 }
 .alert-bell-btn:hover { border-color: var(--red); color: var(--red); }
 .alert-bell-btn:active { transform: scale(0.95); }
@@ -2240,15 +2389,16 @@ input[type="range"]::-moz-range-thumb {
 .alert-item-desc {
   font-size: 12px;
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.48;
+  text-wrap: pretty;
 }
 .alert-item-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 2px;
-  padding-top: 6px;
+  margin-top: auto;
+  padding-top: 8px;
   border-top: 1px dashed var(--border);
   font-size: 11.5px;
 }

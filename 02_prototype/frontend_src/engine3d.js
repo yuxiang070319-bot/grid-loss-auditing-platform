@@ -737,7 +737,7 @@
     let curData = data;
     let autoSpin = false;
     let zoomScale = 1.0;
-    const defView = { alpha: 25, beta: 40, distance: 292, center: [8, 8, 0] };
+    const defView = { alpha: 24, beta: 42, distance: 306, center: [2, 8, 0] };
 
     function curDistance() {
       return Math.round(defView.distance / zoomScale);
@@ -847,7 +847,7 @@
             color: th.ink2,
             fontFamily: FONT_STD,
             fontSize: 10,
-            margin: 14,
+            margin: 20,
             formatter: (val) => {
               const i = Math.round(val);
               return (yGrps[i] || "").replace(" ", "·");
@@ -1420,9 +1420,9 @@
           if (shortName.includes("Mode B-240")) {
             pos = "top"; off = [16, -8]; shortName = "B-240\n620B · 0%";
           } else if (shortName.includes("Mode B-120")) {
-            pos = "top"; off = [0, -40]; shortName = "B-120\n1.19kB · 0%";
+            pos = "top"; off = [-14, -34]; shortName = "B-120\n1.19kB · 0%";
           } else if (shortName.includes("Mode C-120")) {
-            pos = "top"; off = [14, -8]; shortName = "C-120/15\n1.93kB · 0%";
+            pos = "top"; off = [8, -8]; shortName = "C-120/15\n1.93kB · 0%";
           } else if (shortName.includes("Mode A-120")) {
             pos = "top"; off = [0, -8]; shortName = "Mode A-120";
           } else if (shortName.includes("Mode A-60")) {
@@ -1513,7 +1513,7 @@
               fontSize: 10,
               fontWeight: 700
             },
-            data: [[{ name: "零误差省流最优区", xAxis: 490, yAxis: -0.22 }, { xAxis: 2350, yAxis: 1.38 }]]
+            data: [[{ name: "零误差省流最优区", xAxis: 490, yAxis: -0.22 }, { xAxis: 2550, yAxis: 1.42 }]]
           };
         }
         return baseObj;
@@ -1823,8 +1823,8 @@
           axisPointer: { type: "shadow" }
         }),
         grid: [
-          { left: 48, right: "55%", top: 68, bottom: 52 },
-          { left: "58%", right: 20, top: 68, bottom: 52 }
+          { left: 48, right: "55%", top: 76, bottom: 52 },
+          { left: "58%", right: 20, top: 76, bottom: 52 }
         ],
         xAxis: [
           {
