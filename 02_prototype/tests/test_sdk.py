@@ -31,12 +31,15 @@ class TestBoundaryMeterSDK(unittest.TestCase):
         # 构造带强烈日界阶跃与午间光伏反送的测试曲线
         t = np.arange(-8, 105) * 0.25
         base = 1.8 + 1.2 * np.sin(2 * np.pi * t / 24.0) - 3.5 * np.exp(-0.5 * ((t - 12.5) / 2.2) ** 2)
-        # 注入 00:00 日界阶跃跳变，制造显著日界不对称
+        # 注入 00:00 日界阶跃跳变（含正向与反向跨零点跳变），制造显著日界不对称
         base[DAY_LO - 4 : DAY_LO] += 4.5
+        base[DAY_HI - 2 : DAY_HI + 2] -= 3.8
         base += rng.normal(0.0, 0.2, size=EXT_LEN)
         self.p_net = base.astype(np.float32)
         self.p_pos = np.maximum(self.p_net.astype(np.float64), 0.0)
+        self.p_neg = np.maximum(-self.p_net.astype(np.float64), 0.0)
         self.e_ref = reference_energy_15min(self.p_pos)
+        self.e_ref_neg = reference_energy_15min(self.p_neg)
         self.enc = BoundaryAdaptiveEncoder()
         self.rec = MasterReconstructor()
 
@@ -48,32 +51,45 @@ class TestBoundaryMeterSDK(unittest.TestCase):
         self.assertAlmostEqual(ep, 25.678, places=10)
         self.assertAlmostEqual(en, 11.2, places=10)
 
+        # 验证 register_kwh_neg 为 NaN 或负数时必须拒绝走 Level 0 表码直通，安全降级至功率积分
+        buf_bad_neg = MeterDayRingBuffer("T001_U001", "2026-01-10", self.p_net, register_kwh_pos=25.678, register_kwh_neg=float("nan"))
+        self.assertFalse(buf_bad_neg.has_valid_register())
+        pkt_fb = self.enc.encode(buf_bad_neg, mode="MODE_B", step_min=60, prefer_register=True)
+        self.assertEqual(pkt_fb.channel_level, "LEVEL_1_MODE_B")
+
     def test_mode_a_exact_trigger_and_bound(self):
         buf = MeterDayRingBuffer("T001_U001", "2026-01-10", self.p_net)
         pkt = self.enc.encode(buf, mode="MODE_A", step_min=60, delta_pct=2.0, prefer_register=False)
-        ep, _ = self.rec.reconstruct(pkt)
+        ep, en = self.rec.reconstruct(pkt)
         rel_err = abs(ep - self.e_ref) / self.e_ref * 100.0
+        rel_err_neg = abs(en - self.e_ref_neg) / max(self.e_ref_neg, 1e-9) * 100.0
         self.assertLessEqual(rel_err, 2.0 + 1e-12)
-        # 日界已注入大阶跃，验证必然精准触发并重算至零误差
+        self.assertLessEqual(rel_err_neg, 2.0 + 1e-12)
+        # 日界已注入大阶跃，验证必然精准触发并重算至正反向双通道零误差
         self.assertTrue(pkt.triggered_backfill)
         self.assertAlmostEqual(rel_err, 0.0, places=10)
+        self.assertAlmostEqual(rel_err_neg, 0.0, places=10)
 
     def test_mode_b_zero_error_identity_all_steps(self):
         buf = MeterDayRingBuffer("T001_U001", "2026-01-10", self.p_net)
         for dtm in (30, 60, 120, 240):
             pkt = self.enc.encode(buf, mode="MODE_B", step_min=dtm, prefer_register=False)
-            ep, _ = self.rec.reconstruct(pkt)
+            ep, en = self.rec.reconstruct(pkt)
             rel_err = abs(ep - self.e_ref) / self.e_ref * 100.0
-            self.assertLess(rel_err, 1e-11, f"Mode B failed zero-error identity at {dtm}min")
+            rel_err_neg = abs(en - self.e_ref_neg) / max(self.e_ref_neg, 1e-9) * 100.0
+            self.assertLess(rel_err, 1e-11, f"Mode B pos failed zero-error identity at {dtm}min")
+            self.assertLess(rel_err_neg, 1e-11, f"Mode B neg failed zero-error identity at {dtm}min")
             self.assertEqual(pkt.extra_scalar_bytes, 6)
 
     def test_mode_c_zero_lag_zero_error(self):
         buf = MeterDayRingBuffer("T001_U001", "2026-01-10", self.p_net)
         for dtm, exp_pts in ((60, 28), (120, 20)):
             pkt = self.enc.encode(buf, mode="MODE_C", step_min=dtm, prefer_register=False)
-            ep, _ = self.rec.reconstruct(pkt)
+            ep, en = self.rec.reconstruct(pkt)
             rel_err = abs(ep - self.e_ref) / self.e_ref * 100.0
+            rel_err_neg = abs(en - self.e_ref_neg) / max(self.e_ref_neg, 1e-9) * 100.0
             self.assertLess(rel_err, 1e-11)
+            self.assertLess(rel_err_neg, 1e-11, f"Mode C neg failed zero-error identity at {dtm}min")
             self.assertEqual(pkt.points_transmitted, exp_pts)
 
     def test_missing_cross_day_safe_fallback(self):
@@ -100,6 +116,16 @@ class TestBoundaryMeterSDK(unittest.TestCase):
         p_con.operator = "trapz"
         p_con.phase_offset_min = 15
         self.assertFalse(FourDimSymmetryGateway.validate_pair(p_sup, p_con).passed)
+
+        # 注入第 3 维步长失配（Mode A 60min vs Mode A 120min 必须被拦截）
+        p_con_120 = self.enc.encode(buf, mode="MODE_A", step_min=120, delta_pct=99.0, prefer_register=False)
+        self.assertFalse(FourDimSymmetryGateway.validate_pair(p_sup, p_con_120).passed)
+
+        # 验证总表 Level 0 冻结表码与户表 Mode B 零误差模式兼容放行
+        buf_reg = MeterDayRingBuffer("T001_MAIN", "2026-01-10", self.p_net, register_kwh_pos=100.0)
+        p_reg = self.enc.encode(buf_reg, mode="MODE_A", step_min=60, prefer_register=True)
+        p_mb = self.enc.encode(buf, mode="MODE_B", step_min=120, prefer_register=False)
+        self.assertTrue(FourDimSymmetryGateway.validate_pair(p_reg, p_mb).passed)
 
     def test_area_collab_topk(self):
         ids = [f"U{i:03d}" for i in range(40)]

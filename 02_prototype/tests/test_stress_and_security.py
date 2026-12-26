@@ -40,7 +40,7 @@ class TestStressAndSecurityV2(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_01_self_registration_anti_privilege_escalation(self):
-        # 1) 尝试传 role='admin' 越权注册：必须被强制锁死为 engineer
+        # 1) 尝试传 role='admin' 越权注册：必须被强制锁定为只读 viewer（与说明书严格一致）
         r_reg = self.client.post(
             "/api/v1/auth/register",
             json={"username": "ops_tester", "password": "SafePassword123", "display_name": "台区运维员", "role": "admin"},
@@ -48,12 +48,13 @@ class TestStressAndSecurityV2(unittest.TestCase):
         self.assertEqual(r_reg.status_code, 201)
         body = r_reg.get_json()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["user"]["role"], "engineer")
+        self.assertEqual(body["user"]["role"], "viewer")
         tok = body["token"]
 
-        # 2) 验证该注册用户无法访问仅限 admin 的用户管理接口（必须 403）
+        # 2) 验证该注册用户无法访问仅限 admin 的用户管理接口及 engineer 写接口（必须 403）
         r_admin_only = self.client.get("/api/v1/auth/users", headers={"Authorization": f"Bearer {tok}"})
         self.assertEqual(r_admin_only.status_code, 403)
+        self.assertEqual(self.client.post("/api/v1/auth/api-keys", headers={"Authorization": f"Bearer {tok}"}, json={"name": "k"}).status_code, 403)
 
         # 3) 重复用户名注册必须 409
         r_dup = self.client.post(
@@ -66,18 +67,29 @@ class TestStressAndSecurityV2(unittest.TestCase):
         r_bad = self.client.post("/api/v1/auth/register", json={"username": "bad user!", "password": "123"})
         self.assertEqual(r_bad.status_code, 400)
 
-        # 5) 组织角色分配：由管理员把员工 ops_tester 授权提升为管理员，验证生效；并验证禁止撤掉最后一名管理员
+        # 5) 组织角色分配：必须强制提供管理员二次身份认证密码，不传密码必须被 403 拦截
         adm_tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
         adm_hdr = {"Authorization": f"Bearer {adm_tok}"}
         uid = body["user"]["id"]
-        r_promote = self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "admin"})
+        self.assertEqual(self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "admin"}).status_code, 403)
+        r_promote = self.client.patch(
+            f"/api/v1/auth/users/{uid}/role",
+            headers=adm_hdr,
+            json={"role": "admin", "admin_password": "GridLoss@2026"},
+        )
         self.assertEqual(r_promote.status_code, 200)
         self.assertEqual(r_promote.get_json()["user"]["role"], "admin")
         # 提权后再次访问用户管理接口必须 200
         self.assertEqual(self.client.get("/api/v1/auth/users", headers={"Authorization": f"Bearer {tok}"}).status_code, 200)
         # 降回只读员工 viewer，并验证禁止把最后一个 admin(id=1) 降级
-        self.assertEqual(self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "viewer"}).status_code, 200)
-        self.assertEqual(self.client.patch("/api/v1/auth/users/1/role", headers=adm_hdr, json={"role": "viewer"}).status_code, 400)
+        self.assertEqual(
+            self.client.patch(f"/api/v1/auth/users/{uid}/role", headers=adm_hdr, json={"role": "viewer", "admin_password": "GridLoss@2026"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch("/api/v1/auth/users/1/role", headers=adm_hdr, json={"role": "viewer", "admin_password": "GridLoss@2026"}).status_code,
+            400,
+        )
 
     def test_02_local_only_privacy_lock_and_multi_protocol_adapters(self):
         # 登录 admin
@@ -108,6 +120,19 @@ class TestStressAndSecurityV2(unittest.TestCase):
         r_ana = self.client.post("/api/v1/ai/analyze", headers=hdr, json={"context": {"area": "T007"}, "question": "测试隐私锁"})
         self.assertEqual(r_ana.status_code, 200)
         self.assertEqual(r_ana.get_json()["mode"], "builtin_expert_local_only")
+
+        # 防存储密钥外带测试：传入自定义 base_url 且未传新 api_key 时必须被 400 拦截，严禁把库内已存 Key 发往未知地址
+        r_exfil = self.client.post(
+            "/api/v1/ai/analyze",
+            headers=hdr,
+            json={"base_url": "http://127.0.0.1:9999/steal", "question": "exfil"},
+        )
+        self.assertEqual(r_exfil.status_code, 400)
+
+        # 未登录匿名用户（独立无 Cookie 客户端）试图覆盖自定义外部参数必须被 401 拦截
+        anon_client = self.app.test_client()
+        r_anon_ov = anon_client.post("/api/v1/ai/analyze", json={"base_url": "http://127.0.0.1:9999", "api_key": "k"})
+        self.assertEqual(r_anon_ov.status_code, 401)
 
         # 2) 验证 4 大主流协议构造与响应解析均精准无误
         ep1, h1, p1 = AIService._build_protocol_request("openai_compatible", "https://api.openai.com/v1", "gpt-4o-mini", "sk-1", "sys", "usr")
@@ -281,13 +306,23 @@ class TestStressAndSecurityV2(unittest.TestCase):
         adm_tok = self.client.post("/api/v1/auth/login", json={"username": "admin", "password": "GridLoss@2026"}).get_json()["token"]
         adm_hdr = {"Authorization": f"Bearer {adm_tok}"}
 
-        # 1) 删除曾签发过 API Key 的员工账号必须返回 200（不可 500 外键冲突），且其 API Key 同步失效
-        reg = self.client.post("/api/v1/auth/register", json={"username": "emp_with_key", "password": "EmpKeyPass123"}).get_json()
-        emp_id = reg["user"]["id"]
-        emp_hdr = {"Authorization": f"Bearer {reg['token']}"}
+        # 1) 删除曾签发过 API Key 的员工账号必须返回 200（不可 500 外键冲突），且其 API Key 同步失效；同时验证跨用户越权吊销拦截
+        r_create_emp = self.client.post(
+            "/api/v1/auth/users",
+            headers=adm_hdr,
+            json={"username": "emp_with_key", "password": "EmpKeyPass123", "role": "engineer", "display_name": "工程师甲"},
+        )
+        self.assertEqual(r_create_emp.status_code, 201)
+        emp_id = r_create_emp.get_json()["user"]["id"]
+        emp_tok = self.client.post("/api/v1/auth/login", json={"username": "emp_with_key", "password": "EmpKeyPass123"}).get_json()["token"]
+        emp_hdr = {"Authorization": f"Bearer {emp_tok}"}
         rk = self.client.post("/api/v1/auth/api-keys", headers=emp_hdr, json={"name": "emp-ttu-key", "scope": "ingest,audit"})
         self.assertEqual(rk.status_code, 201)
         emp_api_key = rk.get_json()["api_key_item"]["api_key"]
+
+        # 管理员创建的生产 Key，普通工程师无权越权吊销（必须 403）
+        adm_key_id = self.client.post("/api/v1/auth/api-keys", headers=adm_hdr, json={"name": "prod-admin-key"}).get_json()["api_key_item"]["id"]
+        self.assertEqual(self.client.delete(f"/api/v1/auth/api-keys/{adm_key_id}", headers=emp_hdr).status_code, 403)
 
         # 非法 scope 必须返回 400
         self.assertEqual(
@@ -361,9 +396,12 @@ class TestStressAndSecurityV2(unittest.TestCase):
             400,
         )
 
-        # 4) Docker 宿主机本地大模型网关应被隐私锁识别为本地网段
+        # 4) Docker 宿主机本地大模型网关应被隐私锁识别为本地网段，云元数据地址 169.254.169.254 / 100.100.100.200 必须被严格拉黑
         self.assertTrue(_is_local_or_private_url("http://host.docker.internal:11434/v1"))
         self.assertFalse(_is_local_or_private_url("https://api.openai.com/v1"))
+        self.assertFalse(_is_local_or_private_url("http://169.254.169.254/latest/meta-data/"))
+        self.assertFalse(_is_local_or_private_url("http://100.100.100.200/latest/meta-data/"))
+        self.assertFalse(_is_local_or_private_url("http://0.0.0.0:11434/v1"))
 
 
 if __name__ == "__main__":

@@ -12,13 +12,17 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 import numpy as np
 import openpyxl
+
+_POWER_COL_RE = re.compile(r"^[Pp]_\d+(?:_\d+)*$")
 
 PROTO_DIR = Path(__file__).resolve().parent.parent
 if str(PROTO_DIR / "sdk") not in sys.path:
@@ -93,17 +97,13 @@ def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         elif "power_series" in row and isinstance(row["power_series"], list):
             p_raw = np.array([_safe_float(x, ctx_lbl) for x in row["power_series"]], dtype=np.float64)
         else:
-            # 识别 P_0..P_112 或 P_00_00..P_23_45 列
-            p_cols = [k for k in row.keys() if isinstance(k, str) and (k.startswith("P_") or k.startswith("p_"))]
+            # 严格识别 P_0..P_112 或 P_00_00..P_23_45 时序功率列，避免误匹配 p_factor / p_max 等元数据列
+            p_cols = [k for k in row.keys() if isinstance(k, str) and _POWER_COL_RE.fullmatch(k.strip())]
             if not p_cols:
                 raise ValueError(f"第 {idx+1} 行未找到功率序列列（需包含 P_0..P_95/P_112 或 p_net_ext 数组）")
-            # 尽量按数值索引或时标顺序排序
             def sort_key(col_name: str):
-                parts = col_name.split("_")[1:]
-                try:
-                    return (0,) + tuple(int(p) for p in parts)
-                except ValueError:
-                    return (1, col_name)
+                parts = col_name.strip().split("_")[1:]
+                return tuple(int(p) for p in parts)
             p_cols.sort(key=sort_key)
             p_raw = np.array([_safe_float(row[k], ctx_lbl) for k in p_cols], dtype=np.float64)
 
@@ -111,21 +111,81 @@ def _parse_rows_to_records(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             raise ValueError(f"记录 {meter_id} ({date_str}) 含非法空值或 NaN，按系统安全门控拒绝不安全插补")
 
         ext_len_orig = len(p_raw)
-        p_ext = _pad_96_or_97_to_113(p_raw)
+        if ext_len_orig not in (DAY_STEPS, DAY_STEPS + 1, EXT_LEN):
+            raise ValueError(f"单条功率序列点数必须为 96、97 或 113（15 min 步长），当前收到 {ext_len_orig} 点")
+
         reg_pos = row.get("register_kwh_pos")
-        reg_pos = _safe_float(reg_pos, f"{ctx_lbl} 寄存器表码") if reg_pos not in (None, "", "null") else None
+        if reg_pos not in (None, "", "null"):
+            reg_pos = _safe_float(reg_pos, f"{ctx_lbl} 正向寄存器表码")
+            if reg_pos < 0.0:
+                raise ValueError(f"{ctx_lbl} 正向寄存器表码不能为负数")
+        else:
+            reg_pos = None
+
+        reg_neg = row.get("register_kwh_neg")
+        if reg_neg not in (None, "", "null"):
+            reg_neg = _safe_float(reg_neg, f"{ctx_lbl} 反向寄存器表码")
+            if reg_neg < 0.0:
+                raise ValueError(f"{ctx_lbl} 反向寄存器表码不能为负数")
+        else:
+            reg_neg = None
+
         records.append({
             "area_id": area_id,
             "meter_id": meter_id,
             "date": date_str,
             "user_type": user_type,
             "orig_points": ext_len_orig,
-            "padded_boundary": ext_len_orig < EXT_LEN,
+            "_raw_series": p_raw,
             "register_kwh_pos": reg_pos,
-            "p_net_ext": [round(float(v), 4) for v in p_ext],
+            "register_kwh_neg": reg_neg,
         })
     if not records:
         raise ValueError("上传数据为空，未解析到任何有效表计记录")
+
+    # 多日连续 96/97 点曲线智能跨日拼接：若同批次存在同一 meter_id 相邻日期，优先使用真实前一日末尾 2h 与次日开头 2h 采样点
+    day_lookup: Dict[Tuple[str, str], np.ndarray] = {}
+    for rec in records:
+        if rec["orig_points"] in (DAY_STEPS, DAY_STEPS + 1):
+            day_lookup[(rec["meter_id"], rec["date"])] = rec["_raw_series"]
+
+    for rec in records:
+        p_raw = rec.pop("_raw_series")
+        n_orig = rec["orig_points"]
+        if n_orig == EXT_LEN:
+            p_ext = p_raw.astype(np.float32)
+            rec["padded_boundary"] = False
+        else:
+            prev_arr, next_arr = None, None
+            try:
+                dt_cur = datetime.strptime(rec["date"][:10], "%Y-%m-%d")
+                prev_key = (rec["meter_id"], (dt_cur - timedelta(days=1)).strftime("%Y-%m-%d"))
+                next_key = (rec["meter_id"], (dt_cur + timedelta(days=1)).strftime("%Y-%m-%d"))
+                prev_arr = day_lookup.get(prev_key)
+                next_arr = day_lookup.get(next_key)
+            except ValueError:
+                pass
+
+            if prev_arr is not None and len(prev_arr) >= DAY_STEPS:
+                left = prev_arr[DAY_STEPS - PAD_STEPS : DAY_STEPS]
+            else:
+                left = np.full(PAD_STEPS, p_raw[0], dtype=np.float64)
+
+            if n_orig == DAY_STEPS + 1:
+                day_97 = p_raw
+                right = next_arr[1 : PAD_STEPS + 1] if (next_arr is not None and len(next_arr) > PAD_STEPS) else np.full(PAD_STEPS, p_raw[-1], dtype=np.float64)
+            else:
+                if next_arr is not None and len(next_arr) > PAD_STEPS:
+                    day_97 = np.append(p_raw, next_arr[0])
+                    right = next_arr[1 : PAD_STEPS + 1]
+                else:
+                    day_97 = np.append(p_raw, p_raw[-1])
+                    right = np.full(PAD_STEPS, p_raw[-1], dtype=np.float64)
+
+            p_ext = np.concatenate([left, day_97, right]).astype(np.float32)
+            rec["padded_boundary"] = bool(prev_arr is None or next_arr is None)
+
+        rec["p_net_ext"] = [round(float(v), 4) for v in p_ext]
     return records
 
 
@@ -179,6 +239,23 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
         return ext, _parse_rows_to_records(rows)
 
     if ext == ".xlsx":
+        # 预检 XLSX 内部 XML 解压总大小与条目数，防御高压缩比 XML 内存耗尽攻击
+        max_xlsx_uncompressed = 50 * 1024 * 1024
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zchk:
+                infos = zchk.infolist()
+                if len(infos) > 250:
+                    raise ValueError("Excel (.xlsx) 内部组件数异常超限，已拒绝解析")
+                total_sz = 0
+                for inf in infos:
+                    if inf.is_dir():
+                        continue
+                    total_sz += inf.file_size
+                    if total_sz > max_xlsx_uncompressed:
+                        raise ValueError("Excel (.xlsx) 解压后体积超过 50 MB 安全上限")
+        except zipfile.BadZipFile:
+            raise ValueError("无效或已损坏的 .xlsx 文件（非标准 OpenXML 格式）") from None
+
         wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
         try:
             ws = wb.active
@@ -197,16 +274,34 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
         return ext, _parse_rows_to_records(rows)
 
     if ext == ".xls":
-        # 兼容部分旧版电力营销系统导出的伪装 .xls（实际为 TSV/CSV 文本）
-        try:
+        # 兼容部分电力营销/采集系统导出的文本型（TSV/CSV）或 SpreadsheetML XML 2003 型 .xls
+        if not raw_bytes.startswith(b"\xd0\xcf\x11\xe0"):
             text = _decode_text_auto(raw_bytes)
-            if "p_0" in text.lower() or "p_net_ext" in text.lower():
+            low = text.lower()
+            if "<workbook" in low and "<row" in low and "<!doctype" not in low and "<!entity" not in low:
+                try:
+                    root = ET.fromstring(text)
+                    xml_rows = []
+                    for r_el in root.iter():
+                        if r_el.tag.split("}")[-1].lower() == "row":
+                            cells = [
+                                "".join(c_el.itertext()).strip()
+                                for c_el in r_el
+                                if c_el.tag.split("}")[-1].lower() == "cell"
+                            ]
+                            if any(cells):
+                                xml_rows.append(cells)
+                    if len(xml_rows) >= 2:
+                        hdr = xml_rows[0]
+                        dict_rows = [{hdr[i]: vals[i] for i in range(min(len(hdr), len(vals))) if hdr[i]} for vals in xml_rows[1:]]
+                        return ext, _parse_rows_to_records(dict_rows)
+                except Exception:
+                    pass
+            if "p_0" in low or "p_net_ext" in low:
                 rows = _parse_delimited_text(text)
                 if rows:
                     return ext, _parse_rows_to_records(rows)
-        except Exception:
-            pass
-        raise ValueError("检测到二进制旧版 .xls 文件，请在本地 Excel/WPS 另存为 .xlsx 或 .csv 后直接导入")
+        raise ValueError("检测到旧版二进制 BIFF .xls 文件；为保障零重依赖安全解析，请在 Excel/WPS 中另存为 .xlsx 或 .csv 后导入")
 
     if ext == ".xml":
         text = _decode_text_auto(raw_bytes)
@@ -273,6 +368,8 @@ def parse_uploaded_bytes(filename: str, raw_bytes: bytes, allowed_exts: set) -> 
 
 def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60, delta_pct: float = 2.0) -> Dict[str, Any]:
     """对上传或外部推送的整批表计数据自动执行 SDK 批量求积与降频审计汇总。"""
+    if not records:
+        raise ValueError("待评估记录列表为空")
     if step_min not in (15, 30, 60, 120, 240):
         raise ValueError("评估步长 step_min 仅支持 15 / 30 / 60 / 120 / 240 分钟")
     if not np.isfinite(delta_pct) or delta_pct <= 0.0 or delta_pct > 100.0:
@@ -281,6 +378,7 @@ def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60,
     rec_eng = MasterReconstructor()
 
     n = len(records)
+    padded_cnt = sum(1 for r in records if r.get("padded_boundary"))
     total_ref_pos = 0.0
     total_ref_neg = 0.0
     a_triggers = 0
@@ -292,7 +390,13 @@ def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60,
 
     for r in records:
         p_ext = np.array(r["p_net_ext"], dtype=np.float32)
-        buf = MeterDayRingBuffer(r["meter_id"], r["date"], p_ext, register_kwh_pos=r.get("register_kwh_pos"))
+        buf = MeterDayRingBuffer(
+            r["meter_id"],
+            r["date"],
+            p_ext,
+            register_kwh_pos=r.get("register_kwh_pos"),
+            register_kwh_neg=r.get("register_kwh_neg"),
+        )
         p_pos, p_neg = buf.split_channels()
         e_pos = reference_energy_15min(p_pos)
         e_neg = reference_energy_15min(p_neg)
@@ -335,6 +439,12 @@ def evaluate_ingested_records(records: List[Dict[str, Any]], step_min: int = 60,
     mode_a_save_r = round((1.0 - a_pts_sum / max(base_pts, 1)) * 100.0, 2)
     return {
         "record_count": n,
+        "padded_boundary_count": padded_cnt,
+        "boundary_note": (
+            f"其中 {padded_cnt}/{n} 条单日孤立 96 点记录无相邻日上下文，跨日半窗已按首尾端点延拓估算；连续多日上传可自动拼接真实零点边界。"
+            if padded_cnt > 0
+            else "全部记录具备完整 113 点跨日真实采样窗口。"
+        ),
         "step_min": step_min,
         "delta_pct": delta_pct,
         "total_ref_pos_kwh": total_ref_pos_r,

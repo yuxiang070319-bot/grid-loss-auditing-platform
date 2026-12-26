@@ -34,6 +34,16 @@ def _load_or_create_secret(runtime_dir: Path) -> str:
     return val
 
 
+def _safe_env_int(name: str, default: int, min_val: int = 1) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return max(min_val, int(raw.strip()))
+    except ValueError:
+        return default
+
+
 class AppConfig:
     def __init__(self, runtime_dir: Path | None = None):
         self.PROTO_DIR = PROTO_DIR
@@ -42,12 +52,10 @@ class AppConfig:
         self.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
         self.DB_PATH = self.RUNTIME_DIR / "gridloss_platform.db"
-        self.UPLOAD_DIR = self.RUNTIME_DIR / "uploads"
-        self.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
         self.SECRET_KEY = _load_or_create_secret(self.RUNTIME_DIR)
-        self.SESSION_TTL_HOURS = int(os.environ.get("GRIDLOSS_SESSION_TTL_HOURS", "24"))
-        self.MAX_UPLOAD_MB = int(os.environ.get("GRIDLOSS_MAX_UPLOAD_MB", "20"))
+        self.SESSION_TTL_HOURS = _safe_env_int("GRIDLOSS_SESSION_TTL_HOURS", 24, min_val=1)
+        self.MAX_UPLOAD_MB = _safe_env_int("GRIDLOSS_MAX_UPLOAD_MB", 20, min_val=1)
         self.ALLOWED_EXTENSIONS = {
             ".csv", ".tsv", ".txt", ".xlsx", ".xls",
             ".json", ".jsonl", ".ndjson", ".xml", ".zip",

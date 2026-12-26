@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import math
 import os
@@ -132,18 +133,17 @@ class ConcurrencyGuard:
         # 重计算并发槽位背压（BoundedSemaphore）
         self._heavy_sem = threading.BoundedSemaphore(self.max_heavy_inflight)
 
-        # 有界工作线程池 + 提交背压信号量
+        # 有界工作线程池（惰性按需初始化 + 进程退出自动回收，避免多实例泄漏线程）
         self.worker_pool_size = max(1, int(worker_pool_size))
         self.max_pending_tasks = max(
             self.worker_pool_size,
             int(max_pending_tasks) if max_pending_tasks is not None else self.worker_pool_size * 4,
         )
-        self._executor = ThreadPoolExecutor(
-            max_workers=self.worker_pool_size,
-            thread_name_prefix="gridloss-worker",
-        )
+        self._executor: Optional[ThreadPoolExecutor] = None
+        self._executor_lock = threading.Lock()
         self._task_sem = threading.BoundedSemaphore(self.max_pending_tasks)
         self._pending_tasks = 0
+        atexit.register(self.shutdown, False)
 
         # 运行指标
         self._inflight_total = 0
@@ -186,23 +186,30 @@ class ConcurrencyGuard:
         return "default", False
 
     @staticmethod
-    def extract_client_identity(req=None) -> str:
+    def extract_client_identity(req=None, tier: str = "default") -> str:
         """
-        优先按 X-API-Key 哈希识别外部系统客户端，其次按真实客户端 IP 识别。
-        绝不在内存桶键中保存明文 API Key。
+        识别限流客户端身份（防伪造请求头绕过限流与防爆破）：
+          - 默认仅信任真实套接字 IP（request.remote_addr），仅当显式开启 GRIDLOSS_TRUST_PROXY=1 时解析受信任代理的 X-Forwarded-For。
+          - auth 层（登录/注册/改密）严格绑定客户端源 IP，禁止通过随机 X-API-Key 头绕过口令防爆破。
+          - 外部系统接入带 X-API-Key 时，仅当未同时携带 Authorization Bearer 头且不在 auth 层时，按 ip + key 摘要复合计桶。
         """
         r = req or request
-        raw_api_key = (r.headers.get("X-API-Key") or "").strip()
-        if raw_api_key:
-            digest = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()[:16]
-            return f"apikey:{digest}"
-
-        xff = (r.headers.get("X-Forwarded-For") or "").strip()
-        if xff:
-            ip = xff.split(",")[0].strip()[:64]
-            if ip:
-                return f"ip:{ip}"
         remote = ((r.remote_addr or "unknown").strip() or "unknown")[:64]
+        if _env_bool("GRIDLOSS_TRUST_PROXY", False):
+            xff = (r.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                cand_ip = xff.split(",")[0].strip()[:64]
+                if cand_ip:
+                    remote = cand_ip
+
+        if tier == "auth":
+            return f"ip:{remote}"
+
+        auth_hdr = (r.headers.get("Authorization") or "").strip()
+        raw_api_key = (r.headers.get("X-API-Key") or "").strip()
+        if raw_api_key and not auth_hdr.lower().startswith("bearer "):
+            digest = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()[:16]
+            return f"ip:{remote}:ak:{digest}"
         return f"ip:{remote}"
 
     def _evict_stale_buckets_locked(self, now: float) -> None:
@@ -258,7 +265,7 @@ class ConcurrencyGuard:
     def before_request(self):
         """Flask before_request 钩子：执行计数、分层限流与重计算背压槽位抢占。"""
         tier, is_heavy = self.classify_request(request.path, request.method)
-        client_id = self.extract_client_identity(request)
+        client_id = self.extract_client_identity(request, tier=tier)
 
         with self._lock:
             self._total_requests += 1
@@ -378,7 +385,14 @@ class ConcurrencyGuard:
                     pass
 
         try:
-            return self._executor.submit(_wrapped)
+            with self._executor_lock:
+                if self._executor is None:
+                    self._executor = ThreadPoolExecutor(
+                        max_workers=self.worker_pool_size,
+                        thread_name_prefix="gridloss-worker",
+                    )
+                pool = self._executor
+            return pool.submit(_wrapped)
         except Exception:
             with self._lock:
                 self._pending_tasks = max(0, self._pending_tasks - 1)
@@ -389,7 +403,10 @@ class ConcurrencyGuard:
             raise
 
     def shutdown(self, wait: bool = False) -> None:
-        self._executor.shutdown(wait=wait)
+        with self._executor_lock:
+            if self._executor is not None:
+                self._executor.shutdown(wait=wait)
+                self._executor = None
 
     def get_metrics(self) -> Dict[str, Any]:
         """返回线程安全的实时高并发与背压运行指标快照。"""

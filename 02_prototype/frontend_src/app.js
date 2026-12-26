@@ -475,13 +475,6 @@
       state.charts.bar3d.setTheme();
     }
 
-    if (!state.charts.pie3d && $("pie3dCanvas")) {
-      state.charts.pie3d = window.GridCharts.mountPie3D($("pie3dCanvas"), d.pie3d, { onHover: showTooltip });
-    } else if (state.charts.pie3d) {
-      state.charts.pie3d.resize && state.charts.pie3d.resize();
-      state.charts.pie3d.setTheme();
-    }
-
     if (!state.charts.surface3d && $("surface3dCanvas")) {
       state.charts.surface3d = window.GridCharts.mountSurface3D($("surface3dCanvas"), d.surface3d, { onHover: showTooltip });
     } else if (state.charts.surface3d) {
@@ -793,28 +786,68 @@
     };
   }
 
+  function splitDelimitedLine(line, delim) {
+    if (delim !== ",") return line.split(delim);
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delim && !inQuotes) {
+        out.push(cur);
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function parsePowerColSortKey(colName) {
+    const parts = colName.trim().split("_").slice(1).map((x) => Number(x));
+    return parts.every((n) => Number.isFinite(n)) ? parts : [Infinity];
+  }
+
+  function comparePowerColKeys(aParts, bParts) {
+    const len = Math.max(aParts.length, bParts.length);
+    for (let i = 0; i < len; i++) {
+      const av = aParts[i] ?? 0;
+      const bv = bParts[i] ?? 0;
+      if (av !== bv) return av - bv;
+    }
+    return 0;
+  }
+
   function parseCsvLocally(text, filename) {
     const cleaned = text.replace(/^\uFEFF/, "").trim();
     const lines = cleaned.split(/\r?\n/).filter((ln) => ln.trim().length > 0);
     if (lines.length < 2) throw new Error("CSV 文件至少需要表头和一行数据");
     const firstLine = lines[0];
     const delim = firstLine.includes("\t") ? "\t" : (firstLine.includes(";") ? ";" : (firstLine.includes("|") ? "|" : ","));
-    const headers = firstLine.split(delim).map((s) => s.trim().toLowerCase());
+    const headers = splitDelimitedLine(firstLine, delim).map((s) => s.trim().toLowerCase());
+    const pColRe = /^p_\d+(?:_\d+)*$/i;
     const pCols = [];
     headers.forEach((h, idx) => {
-      if (h.startsWith("p_")) {
-        const numPart = Number(h.slice(2));
-        pCols.push({ idx, key: Number.isFinite(numPart) ? numPart : idx, raw: h });
+      if (pColRe.test(h)) {
+        pCols.push({ idx, key: parsePowerColSortKey(h), raw: h });
       }
     });
-    pCols.sort((a, b) => a.key - b.key);
+    pCols.sort((a, b) => comparePowerColKeys(a.key, b.key));
     const pIdx = pCols.map((c) => c.idx);
     if (![96, 97, 113].includes(pIdx.length)) {
-      throw new Error(`未找到完整的 96/97/113 点功率列（P_0..P_95 或 p_0..p_95），当前仅识别到 ${pIdx.length} 列`);
+      throw new Error(`未找到完整的 96/97/113 点功率列（P_0..P_95 或 P_00_00..P_23_45），当前仅识别到 ${pIdx.length} 列`);
     }
     const seriesList = [];
     for (let r = 1; r < lines.length; r++) {
-      const cols = lines[r].split(delim);
+      const cols = splitDelimitedLine(lines[r], delim);
       const vals = pIdx.map((i) => {
         const raw = cols[i] == null ? "" : cols[i].trim();
         if (raw === "") return NaN;
@@ -827,12 +860,13 @@
 
   function parseJsonRecordsLocally(arr, filename) {
     if (!Array.isArray(arr) || !arr.length) throw new Error("JSON 文件未包含有效记录数组");
+    const pColRe = /^p_\d+(?:_\d+)*$/i;
     const seriesList = arr.map((row, idx) => {
       if (!row || typeof row !== "object") throw new Error(`第 ${idx + 1} 条 JSON 记录必须是对象`);
       if (Array.isArray(row.p_net_ext)) return row.p_net_ext.map((x) => (x === "" || x == null ? NaN : Number(x)));
       if (Array.isArray(row.power_series)) return row.power_series.map((x) => (x === "" || x == null ? NaN : Number(x)));
-      const pKeys = Object.keys(row).filter((k) => /^p_/i.test(k));
-      pKeys.sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+      const pKeys = Object.keys(row).filter((k) => pColRe.test(k.trim()));
+      pKeys.sort((a, b) => comparePowerColKeys(parsePowerColSortKey(a), parsePowerColSortKey(b)));
       if (!pKeys.length) throw new Error(`第 ${idx + 1} 条 JSON 记录缺少 power_series / p_net_ext 或 P_0..P_95 字段`);
       return pKeys.map((k) => (row[k] === "" || row[k] == null ? NaN : Number(row[k])));
     });
@@ -841,6 +875,10 @@
 
   async function handleFileUpload(file) {
     if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast("文件体积超过 20 MB 安全上限，请分批上传", "err");
+      return;
+    }
     const ext = "." + (file.name.split(".").pop() || "").toLowerCase();
     const allowed = [".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".xml", ".zip"];
     if (!allowed.includes(ext)) {
@@ -906,7 +944,7 @@
   }
 
   async function refreshDatasets() {
-    if (state.online) {
+    if (state.online && state.user) {
       try {
         const res = await apiFetch("/api/v1/ingest/datasets");
         state.datasets = res.datasets || [];
@@ -1119,7 +1157,8 @@
       protocol: $("aiProtocol").value,
       base_url: $("aiBaseUrl").value.trim(),
       model: $("aiModel").value.trim(),
-      auth_header: $("aiAuthHeader").value.trim()
+      auth_header: $("aiAuthHeader").value.trim(),
+      local_only_mode: $("aiLocalOnly") ? $("aiLocalOnly").checked : true
     };
     const typedKey = $("aiApiKey").value.trim();
     if (typedKey) payload.api_key = typedKey;
@@ -1179,13 +1218,17 @@
   async function checkBackendAndSession() {
     const chip = $("runtimeChip");
     const txt = $("runtimeChipText");
-    try {
-      const h = await fetch("/api/v1/audit/health");
-      if (!h.ok) throw new Error("offline");
-      const hj = await h.json();
-      state.online = Boolean(hj && hj.ok);
-    } catch (_) {
+    if (window.location.protocol === "file:") {
       state.online = false;
+    } else {
+      try {
+        const h = await fetch("/api/v1/audit/health");
+        if (!h.ok) throw new Error("offline");
+        const hj = await h.json();
+        state.online = Boolean(hj && hj.ok);
+      } catch (_) {
+        state.online = false;
+      }
     }
 
     if (state.online) {
@@ -1195,14 +1238,20 @@
         const c3 = await apiFetch("/api/v1/audit/charts-3d");
         if (c3 && c3.bar3d) state.charts3dData = c3;
       } catch (_) {}
-      try {
-        const me = await apiFetch("/api/v1/auth/me");
-        state.user = me.user;
-      } catch (_) {
+      if (state.token) {
+        try {
+          const me = await apiFetch("/api/v1/auth/me");
+          state.user = me.user;
+        } catch (_) {
+          state.user = null;
+          state.token = "";
+          localStorage.removeItem("gl_token");
+        }
+      } else {
         state.user = null;
       }
       await refreshDatasets();
-      await loadAIConfig();
+      if (state.user) await loadAIConfig();
     } else {
       chip.className = "status-chip offline";
       txt.textContent = "离线仿真内核";
@@ -1270,6 +1319,7 @@
       localStorage.setItem("gl_token", res.token);
       closeLoginModal();
       renderAuthUI();
+      await refreshDatasets();
       await loadAIConfig();
       showToast(isReg ? `注册成功！已为您自动登录：${res.user.display_name}` : `欢迎回来，${res.user.display_name || res.user.username}`, "ok");
     } catch (err) {
@@ -1497,16 +1547,6 @@
     });
 
     // 3D studio controls
-    if ($("pie3dModeGroup")) {
-      $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((b) => {
-        b.addEventListener("click", () => {
-          $("pie3dModeGroup").querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("active"));
-          b.classList.add("active");
-          state.pieMode = b.dataset.piemode;
-          if (state.charts.pie3d && state.charts.pie3d.setMode) state.charts.pie3d.setMode(state.pieMode);
-        });
-      });
-    }
     $("btnReset3DAll").addEventListener("click", () => {
       ["bar3d", "surface3d", "pareto", "radar"].forEach((k) => {
         if (state.charts[k] && state.charts[k].resetView) {

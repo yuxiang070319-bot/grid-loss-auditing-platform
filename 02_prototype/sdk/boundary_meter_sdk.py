@@ -26,7 +26,11 @@ STEP_OF_MIN = {15: 1, 30: 2, 60: 4, 120: 8, 240: 16}
 
 
 def trapz_weights(n_nodes: int, dt: float = STEP_H) -> np.ndarray:
-    """无奇偶权偏置复合梯形权向量。"""
+    """无奇偶权偏置复合梯形权向量（含退化单点/空数组安全保护）。"""
+    if n_nodes <= 0:
+        return np.zeros(0, dtype=np.float64)
+    if n_nodes == 1:
+        return np.array([dt], dtype=np.float64)
     w = np.ones(n_nodes, dtype=np.float64)
     w[0] = 0.5
     w[-1] = 0.5
@@ -51,11 +55,16 @@ class MeterDayRingBuffer:
             raise ValueError(f"Expected extended 15-min vector of length {EXT_LEN}, got {self.p_net_ext.shape}")
 
     def has_valid_register(self) -> bool:
-        return (
+        pos_ok = (
             self.register_kwh_pos is not None
             and np.isfinite(self.register_kwh_pos)
             and self.register_kwh_pos >= 0.0
         )
+        neg_ok = (
+            self.register_kwh_neg is None
+            or (np.isfinite(self.register_kwh_neg) and self.register_kwh_neg >= 0.0)
+        )
+        return bool(pos_ok and neg_ok)
 
     def has_complete_window(self, step_min: int) -> bool:
         s = STEP_OF_MIN[step_min]
@@ -89,6 +98,9 @@ class EncodedPacket:
     mode_c_left_pos: Optional[np.ndarray] = None
     mode_c_body_pos: Optional[np.ndarray] = None
     mode_c_right_pos: Optional[np.ndarray] = None
+    mode_c_left_neg: Optional[np.ndarray] = None
+    mode_c_body_neg: Optional[np.ndarray] = None
+    mode_c_right_neg: Optional[np.ndarray] = None
     register_kwh_pos: Optional[float] = None
     register_kwh_neg: Optional[float] = None
     triggered_backfill: bool = False
@@ -146,6 +158,7 @@ class BoundaryAdaptiveEncoder:
     ) -> EncodedPacket:
         # Level 0: 表码完整优先直读（零求积误差）
         if prefer_register and buf.has_valid_register():
+            reg_neg = 0.0 if buf.register_kwh_neg is None else float(buf.register_kwh_neg)
             return EncodedPacket(
                 meter_id=buf.meter_id,
                 date=buf.date,
@@ -154,7 +167,7 @@ class BoundaryAdaptiveEncoder:
                 step_min=1440,
                 phase_offset_min=0,
                 register_kwh_pos=float(buf.register_kwh_pos),
-                register_kwh_neg=float(buf.register_kwh_neg or 0.0),
+                register_kwh_neg=reg_neg,
                 points_transmitted=1,
             )
 
@@ -178,11 +191,15 @@ class BoundaryAdaptiveEncoder:
         s = STEP_OF_MIN[step_min]
         p_pos, p_neg = buf.split_channels()
         e_ref_pos = reference_energy_15min(p_pos)
+        e_ref_neg = reference_energy_15min(p_neg)
         mode_u = mode.upper()
 
         if mode_u == "MODE_A":
             d0_p, dT_p = compute_boundary_scalars(p_pos, s)
-            err_pct = abs(d0_p - dT_p) / max(e_ref_pos, 1e-12) * 100.0 if e_ref_pos >= 1e-6 else 0.0
+            d0_n, dT_n = compute_boundary_scalars(p_neg, s)
+            err_pos_pct = abs(d0_p - dT_p) / max(e_ref_pos, 1e-12) * 100.0 if e_ref_pos >= 1e-6 else 0.0
+            err_neg_pct = abs(d0_n - dT_n) / max(e_ref_neg, 1e-12) * 100.0 if e_ref_neg >= 1e-6 else 0.0
+            err_pct = max(err_pos_pct, err_neg_pct)
             coarse_pts = DAY_STEPS // s
             if err_pct > delta_pct:
                 # 触发补发：回退全天统一 15 min 细网格（严禁粗细网格分段拼接）
@@ -240,10 +257,13 @@ class BoundaryAdaptiveEncoder:
             half = s // 2
             left_nodes = p_pos[DAY_LO : DAY_LO + half + 1].copy()
             right_nodes = p_pos[DAY_HI - half : DAY_HI + 1].copy()
+            left_neg = p_neg[DAY_LO : DAY_LO + half + 1].copy()
+            right_neg = p_neg[DAY_HI - half : DAY_HI + 1].copy()
             centers = np.arange(DAY_LO + s, DAY_HI, s)
             dt = s * STEP_H
             wl = trapz_weights(s + 1, STEP_H)
             body_nodes = np.array([(p_pos[c - half : c + half + 1] @ wl) / dt for c in centers], dtype=np.float64)
+            body_neg = np.array([(p_neg[c - half : c + half + 1] @ wl) / dt for c in centers], dtype=np.float64)
             pts_day = (half + 1) + len(centers) + half
             return EncodedPacket(
                 meter_id=buf.meter_id,
@@ -255,6 +275,9 @@ class BoundaryAdaptiveEncoder:
                 mode_c_left_pos=left_nodes,
                 mode_c_body_pos=body_nodes,
                 mode_c_right_pos=right_nodes,
+                mode_c_left_neg=left_neg,
+                mode_c_body_neg=body_neg,
+                mode_c_right_neg=right_neg,
                 nodes_neg=_compute_center_nodes(p_neg, s),
                 points_transmitted=pts_day,
             )
@@ -268,7 +291,11 @@ class MasterReconstructor:
     @staticmethod
     def reconstruct(pkt: EncodedPacket) -> Tuple[float, float]:
         if pkt.channel_level == "LEVEL_0_REGISTER":
-            return float(pkt.register_kwh_pos or 0.0), float(pkt.register_kwh_neg or 0.0)
+            rp = 0.0 if pkt.register_kwh_pos is None else float(pkt.register_kwh_pos)
+            rn = 0.0 if pkt.register_kwh_neg is None else float(pkt.register_kwh_neg)
+            if not (np.isfinite(rp) and np.isfinite(rn) and rp >= 0.0 and rn >= 0.0):
+                raise ValueError("Invalid register energy value: NaN, Inf, or negative energy is forbidden.")
+            return rp, rn
 
         if pkt.operator != "trapz":
             raise ValueError(f"Symmetry Policy Violation: forbidden operator '{pkt.operator}'. Only 'trapz' is permitted.")
@@ -281,7 +308,12 @@ class MasterReconstructor:
             w_l = trapz_weights(len(pkt.mode_c_left_pos), STEP_H)
             w_r = trapz_weights(len(pkt.mode_c_right_pos), STEP_H)
             e_pos = float(pkt.mode_c_left_pos @ w_l + pkt.mode_c_body_pos.sum() * dt + pkt.mode_c_right_pos @ w_r)
-            e_neg = float(pkt.nodes_neg @ trapz_weights(len(pkt.nodes_neg), dt)) if pkt.nodes_neg is not None else 0.0
+            if pkt.mode_c_left_neg is not None and pkt.mode_c_body_neg is not None and pkt.mode_c_right_neg is not None:
+                w_ln = trapz_weights(len(pkt.mode_c_left_neg), STEP_H)
+                w_rn = trapz_weights(len(pkt.mode_c_right_neg), STEP_H)
+                e_neg = float(pkt.mode_c_left_neg @ w_ln + pkt.mode_c_body_neg.sum() * dt + pkt.mode_c_right_neg @ w_rn)
+            else:
+                e_neg = float(pkt.nodes_neg @ trapz_weights(len(pkt.nodes_neg), dt)) if pkt.nodes_neg is not None else 0.0
             return e_pos, e_neg
 
         dt = STEP_OF_MIN[pkt.step_min] * STEP_H
@@ -313,11 +345,14 @@ class FourDimSymmetryGateway:
     @staticmethod
     def validate_pair(supply_pkt: EncodedPacket, consumer_pkt: EncodedPacket) -> SymmetryAuditResult:
         violations = []
-        # 1. 算子合法性与一致性
+        zero_err_modes = {"LEVEL_0_REGISTER", "LEVEL_1_MODE_B", "LEVEL_1_MODE_C"}
+        both_zero_err = (supply_pkt.channel_level in zero_err_modes) and (consumer_pkt.channel_level in zero_err_modes)
+
+        # 1. 算子合法性与一致性（双侧同属零求积误差模式时允许 register 与 trapz 零误差兼容配对）
         for side, p in (("supply", supply_pkt), ("consumer", consumer_pkt)):
             if p.operator not in ("trapz", "register"):
                 violations.append(f"{side} 使用禁用算子 '{p.operator}'（严禁 rect_left/rect_right/simpson/ectr）")
-        if supply_pkt.operator != consumer_pkt.operator:
+        if (not both_zero_err) and (supply_pkt.operator != consumer_pkt.operator):
             violations.append(f"供售算子非对称：supply={supply_pkt.operator} vs consumer={consumer_pkt.operator}")
 
         # 2. 相位一致性
@@ -325,13 +360,28 @@ class FourDimSymmetryGateway:
             violations.append(f"窗口相位偏移非零：supply={supply_pkt.phase_offset_min}min, consumer={consumer_pkt.phase_offset_min}min")
 
         # 3. 网格步长一致性（零误差配平模式除外）
-        zero_err_modes = {"LEVEL_0_REGISTER", "LEVEL_1_MODE_B", "LEVEL_1_MODE_C"}
-        both_zero_err = (supply_pkt.channel_level in zero_err_modes) and (consumer_pkt.channel_level in zero_err_modes)
         if (not both_zero_err) and (supply_pkt.step_min != consumer_pkt.step_min):
             violations.append(
                 f"供售时间网格失配：supply={supply_pkt.step_min}min vs consumer={consumer_pkt.step_min}min，"
                 f"须统一重算至 15 min 细网格"
             )
+
+        # 4. 跨日边界标量与载荷有限性完整性校验
+        for side, p in (("supply", supply_pkt), ("consumer", consumer_pkt)):
+            scalars = [p.boundary_scalar_0_pos, p.boundary_scalar_T_pos, p.boundary_scalar_0_neg, p.boundary_scalar_T_neg]
+            if not all(np.isfinite(x) for x in scalars):
+                violations.append(f"{side} 跨日边界校正标量含 NaN/Inf 缺测")
+            if p.channel_level == "LEVEL_0_REGISTER":
+                if p.register_kwh_pos is None or not np.isfinite(p.register_kwh_pos) or p.register_kwh_pos < 0:
+                    violations.append(f"{side} 冻结表码增量缺失或含非法值")
+            elif p.channel_level == "LEVEL_1_MODE_C":
+                if p.mode_c_left_pos is None or p.mode_c_body_pos is None or p.mode_c_right_pos is None:
+                    violations.append(f"{side} Mode C 变步长边界段缺失")
+                elif not (np.all(np.isfinite(p.mode_c_left_pos)) and np.all(np.isfinite(p.mode_c_body_pos)) and np.all(np.isfinite(p.mode_c_right_pos))):
+                    violations.append(f"{side} Mode C 功率节点含 NaN/Inf 缺测")
+            else:
+                if p.nodes_pos is None or len(p.nodes_pos) < 2 or not np.all(np.isfinite(p.nodes_pos)):
+                    violations.append(f"{side} 功率断面序列缺失或含 NaN/Inf 缺测")
 
         if violations:
             return SymmetryAuditResult(passed=False, violations=violations, action_taken="INTERCEPT_AND_FORCE_ALIGN_15MIN")
@@ -353,6 +403,10 @@ class EdgeAreaCollaborator:
         target_area_delta_pct: float = 0.2,
     ) -> Dict:
         errs = np.asarray(boundary_errors_kwh, dtype=np.float64)
+        if len(meter_ids) != len(errs):
+            raise ValueError(f"meter_ids length ({len(meter_ids)}) != boundary_errors_kwh length ({len(errs)})")
+        if len(errs) > 0 and not np.all(np.isfinite(errs)):
+            raise ValueError("boundary_errors_kwh contains NaN or Inf; refusing unsafe Top-K selection")
         cur_err = float(errs.sum())
         rel_before = abs(cur_err) / max(total_area_energy_kwh, 1e-12) * 100.0
         selected_ids = []
@@ -407,11 +461,20 @@ class DynamicConfidenceBandTriage:
         cold_term = self.q_loao_pp * scale_n
         bnd_term = self.k_bnd_95 * abs(eps_c_boundary_pct)
         if self_history_dlam_pp is not None and len(self_history_dlam_pp) >= 20:
-            q_self = float(np.percentile(self_history_dlam_pp, 95)) * (1.0 + 1.5 / math.sqrt(len(self_history_dlam_pp)))
+            hist_abs = np.abs(np.asarray(self_history_dlam_pp, dtype=np.float64))
+            q_self = float(np.percentile(hist_abs, 95)) * (1.0 + 1.5 / math.sqrt(len(hist_abs)))
             quad_band = max(q_self, 0.85 * bnd_term)
         else:
             quad_band = max(cold_term, bnd_term)
         return math.hypot(quad_band, self.hw_noise_floor_pp) if include_hw_floor else quad_band
+
+    @staticmethod
+    def _safe_line_loss_pct(es_kwh: float, ec_kwh: float) -> float:
+        """安全线损率计算：当光伏大规模倒送使净受电 <= 0 时，采用双向电量幅度分母避免 1e-12 钳制导致 -10^14% 畸变。"""
+        if abs(es_kwh) < 1e-9 and abs(ec_kwh) < 1e-9:
+            return 0.0
+        denom = es_kwh if es_kwh > 1e-6 else max(abs(es_kwh) + abs(ec_kwh), 1e-6)
+        return (es_kwh - ec_kwh) / denom * 100.0
 
     def triage_area_day(
         self,
@@ -431,9 +494,11 @@ class DynamicConfidenceBandTriage:
           - 若当日突破预警线，但 3 日 Telescoping 累计线损率回落至阈值内 → 判定为跨日转移假异常（免派单）；
           - 若当日与 3 日累计双双越限 → 确认为真实持续异常，派单联动等效电阻/拓扑/窃电排查。
         """
-        es0, ec0 = supply_3d_kwh[0], consumer_3d_kwh[0]
-        lam_day_pct = (es0 - ec0) / max(es0, 1e-12) * 100.0
-        lam_3d_pct = (sum(supply_3d_kwh) - sum(consumer_3d_kwh)) / max(sum(supply_3d_kwh), 1e-12) * 100.0
+        if len(supply_3d_kwh) < 3 or len(consumer_3d_kwh) < 3:
+            raise ValueError("triage_area_day requires at least 3 consecutive days of supply and consumer energy.")
+        es0, ec0 = float(supply_3d_kwh[0]), float(consumer_3d_kwh[0])
+        lam_day_pct = self._safe_line_loss_pct(es0, ec0)
+        lam_3d_pct = self._safe_line_loss_pct(float(sum(supply_3d_kwh[:3])), float(sum(consumer_3d_kwh[:3])))
 
         dev_1d_pp = abs(lam_day_pct - lam_baseline_pct)
         dev_3d_pp = abs(lam_3d_pct - lam_baseline_pct)

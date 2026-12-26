@@ -26,10 +26,20 @@ from backend import create_app
 
 app = create_app()
 
+def _env_int(name: str, default: int, min_val: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(min_val, int(raw))
+    except ValueError:
+        return default
+
+
 if __name__ == "__main__":
     host = os.environ.get("GRIDLOSS_HOST", "127.0.0.1")
-    port = int(os.environ.get("GRIDLOSS_PORT", "5058"))
-    threads = max(4, int(os.environ.get("GRIDLOSS_THREADS", "16")))
+    port = _env_int("GRIDLOSS_PORT", 5058, min_val=1)
+    threads = _env_int("GRIDLOSS_THREADS", 16, min_val=4)
     print(f"Starting GridLoss Modular Platform V2 on http://{host}:{port} ...")
     print("  API v1: /api/v1/auth/*  |  /api/v1/ingest/*  |  /api/v1/audit/*  |  /api/v1/ai/*")
     try:

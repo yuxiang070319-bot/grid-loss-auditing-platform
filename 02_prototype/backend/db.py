@@ -103,6 +103,7 @@ class Database:
                 if not self._wal_initialized:
                     conn.execute("PRAGMA journal_mode = WAL;")
                     self._wal_initialized = True
+                conn.execute("BEGIN IMMEDIATE;")
                 yield conn
                 conn.commit()
             except BaseException:

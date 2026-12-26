@@ -126,7 +126,7 @@ class TestBackendV2Full(unittest.TestCase):
         self.assertEqual(r_xlsx.status_code, 201)
         self.assertEqual(r_xlsx.get_json()["dataset"]["area_id"], "T088")
 
-        # 3) 非法扩展名拦截 (.exe)
+        # 3) 非法扩展名拦截 (.exe) 与 NaN 空值门控拒绝插补测试
         r_bad = self.client.post(
             "/api/v1/ingest/upload",
             headers=hdr,
@@ -134,6 +134,24 @@ class TestBackendV2Full(unittest.TestCase):
             content_type="multipart/form-data",
         )
         self.assertEqual(r_bad.status_code, 400)
+
+        nan_json = json.dumps([{"area_id": "T088", "meter_id": "M_NAN", "date": "2026-12-25", "power_series": [1.0] * 95 + [None]}]).encode("utf-8")
+        r_nan = self.client.post(
+            "/api/v1/ingest/upload",
+            headers=hdr,
+            data={"file": (io.BytesIO(nan_json), "bad_nan.json")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_nan.status_code, 400)
+
+        valid_json = json.dumps([{"area_id": "T088", "meter_id": "M_JSON", "date": "2026-12-25", "power_series": [1.25] * 96}]).encode("utf-8")
+        r_jok = self.client.post(
+            "/api/v1/ingest/upload",
+            headers=hdr,
+            data={"file": (io.BytesIO(valid_json), "ok_data.json")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_jok.status_code, 201)
 
         # 4) 签发外部系统 X-API-Key 并通过 Webhook 推送入库，随后吊销验证拒绝
         r_k = self.client.post("/api/v1/auth/api-keys", headers=hdr, json={"name": "TTU-01", "scope": "ingest,audit"})
@@ -160,9 +178,11 @@ class TestBackendV2Full(unittest.TestCase):
         )
         self.assertEqual(r_wh2.status_code, 401)
 
-        # 数据集列表与删除维护
-        ds_list = self.client.get("/api/v1/ingest/datasets").get_json()["datasets"]
-        self.assertEqual(len(ds_list), 3)
+        # 数据集列表（需鉴权：全新未登录客户端必须返回 401）与删除维护
+        anon_client = self.app.test_client()
+        self.assertEqual(anon_client.get("/api/v1/ingest/datasets").status_code, 401)
+        ds_list = self.client.get("/api/v1/ingest/datasets", headers=hdr).get_json()["datasets"]
+        self.assertEqual(len(ds_list), 4)
         self.assertEqual(self.client.delete(f"/api/v1/ingest/datasets/{ds['id']}", headers=hdr).status_code, 200)
 
     def test_04_ai_config_masking_and_charts_3d(self):

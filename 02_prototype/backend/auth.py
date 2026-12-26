@@ -43,6 +43,7 @@ class AuthService:
         now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         with self.db.connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now_s,))
             conn.execute(
                 "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 (tok_hash, row["id"], now_s, exp),
@@ -179,13 +180,22 @@ class AuthService:
             conn.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (utc_now_iso(), row["id"]))
             return dict(row)
 
-    def revoke_api_key(self, key_id: int, actor: str) -> bool:
+    def revoke_api_key(
+        self,
+        key_id: int,
+        actor: str,
+        requester_id: Optional[int] = None,
+        is_admin: bool = True,
+    ) -> str:
         with self.db.connect() as conn:
-            cur = conn.execute("UPDATE api_keys SET is_active = 0 WHERE id = ?", (key_id,))
-            ok = cur.rowcount > 0
-        if ok:
-            self.db.log_audit(actor, "APIKEY_REVOKE", target=str(key_id))
-        return ok
+            row = conn.execute("SELECT id, created_by FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+            if not row:
+                return "not_found"
+            if (not is_admin) and requester_id is not None and row["created_by"] != requester_id:
+                return "forbidden"
+            conn.execute("UPDATE api_keys SET is_active = 0 WHERE id = ?", (key_id,))
+        self.db.log_audit(actor, "APIKEY_REVOKE", target=str(key_id))
+        return "ok"
 
 
 def extract_bearer_token() -> str:

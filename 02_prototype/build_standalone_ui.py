@@ -44,34 +44,43 @@ def build():
     app_js = (FE_DIR / "app.js").read_text(encoding="utf-8")
     data_json = json.dumps(build_embedded_payload(), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    html = (
+    html_standard = (
         tpl.replace("/*__INJECT_CSS__*/", css)
         .replace("/*__INJECT_DATA__*/", data_json)
         .replace("/*__INJECT_ENGINE3D__*/", engine3d)
         .replace("/*__INJECT_APP__*/", app_js)
     )
+    # 02_prototype/app/standalone_preview.html 直接复用同级已被 Git 跟踪的 ./static/vendor/，确保克隆仓库或解压 ZIP 即开不缺库
+    html_app_preview = html_standard.replace('src="./vendor/echarts', 'src="./static/vendor/echarts')
 
     out_targets = [
-        PROTO_DIR / "app" / "templates" / "index.html",
-        PROTO_DIR / "app" / "standalone_preview.html",
-        SRC_ROOT / "docs" / "index.html",
+        (PROTO_DIR / "app" / "templates" / "index.html", html_standard),
+        (PROTO_DIR / "app" / "standalone_preview.html", html_app_preview),
+        (SRC_ROOT / "docs" / "index.html", html_standard),
     ]
-    if DESK_ROOT.exists():
-        out_targets.append(DESK_ROOT / "台区线损审计平台_双击即开.html")
+    extra_dir_env = os.environ.get("GRIDLOSS_SYNC_DIR", "").strip()
+    sync_dirs = [Path(extra_dir_env)] if extra_dir_env else ([DESK_ROOT] if DESK_ROOT.exists() else [])
+    for sd in sync_dirs:
+        if sd.exists():
+            out_targets.append((sd / "台区线损审计平台_双击即开.html", html_standard))
+            out_targets.append((sd / "02_prototype" / "app" / "templates" / "index.html", html_standard))
+            out_targets.append((sd / "02_prototype" / "app" / "standalone_preview.html", html_app_preview))
+            if (sd / "docs").exists():
+                out_targets.append((sd / "docs" / "index.html", html_standard))
 
-    for target in out_targets:
+    for target, content in out_targets:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(html, encoding="utf-8")
-        print(f"[BUILD OK] {target} ({len(html.encode('utf-8')) / 1024:.1f} KB)")
+        target.write_text(content, encoding="utf-8")
+        print(f"[BUILD OK] {target} ({len(content.encode('utf-8')) / 1024:.1f} KB)")
 
     # 同步本地专业 ECharts + ECharts-GL 静态库到各交付/Pages 目录，确保在线与离线均毫秒级秒开 WebGL 3D
     if VENDOR_SRC.exists():
         vendor_targets = [
-            PROTO_DIR / "app" / "vendor",
             SRC_ROOT / "docs" / "vendor",
         ]
-        if DESK_ROOT.exists():
-            vendor_targets.append(DESK_ROOT / "vendor")
+        for sd in sync_dirs:
+            if sd.exists():
+                vendor_targets.append(sd / "vendor")
         for vt in vendor_targets:
             vt.mkdir(parents=True, exist_ok=True)
             for js_file in VENDOR_SRC.glob("*.js"):

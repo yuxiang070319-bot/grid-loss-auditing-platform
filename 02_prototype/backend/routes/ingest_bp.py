@@ -89,6 +89,7 @@ def webhook_push():
 
 
 @ingest_bp.route("/datasets", methods=["GET"])
+@require_auth(roles=("admin", "engineer", "viewer"), allow_api_key_scope="audit")
 def list_datasets():
     db: Database = current_app.extensions["db"]
     with db.connect(readonly=True) as conn:
@@ -107,10 +108,13 @@ def list_datasets():
 @require_auth(roles=("admin", "engineer"))
 def delete_dataset(ds_id: int):
     db: Database = current_app.extensions["db"]
+    is_admin = g.current_user.get("role") == "admin"
     with db.connect() as conn:
-        cur = conn.execute("DELETE FROM datasets WHERE id = ?", (ds_id,))
-        ok = cur.rowcount > 0
-    if not ok:
-        return jsonify({"ok": False, "error": "数据集不存在"}), 404
+        row = conn.execute("SELECT id, uploaded_by FROM datasets WHERE id = ?", (ds_id,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "数据集不存在"}), 404
+        if (not is_admin) and row["uploaded_by"] != g.actor:
+            return jsonify({"ok": False, "error": "权限不足：仅数据集上传人或系统管理员可删除该批次"}), 403
+        conn.execute("DELETE FROM datasets WHERE id = ?", (ds_id,))
     db.log_audit(g.actor, "DATASET_DELETE", target=str(ds_id))
     return jsonify({"ok": True, "deleted_id": ds_id})

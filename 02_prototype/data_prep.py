@@ -19,6 +19,11 @@ from boundary_meter_sdk import (
 
 
 def main():
+    if not os.path.exists(CACHE):
+        if os.path.exists(OUT):
+            print(f"[提示] 原始大缓存 {CACHE} 不在当前环境，已直接复用现有内置抽样底库：{OUT}")
+            return
+        raise FileNotFoundError(f"未找到原始缓存 {CACHE} 且无现成 {OUT}，请先放置 data_cache/china_ext.npz。")
     d = np.load(CACHE, allow_pickle=True)
     EXT = d["EXT"]
     areas = d["area"]

@@ -13,6 +13,15 @@
 
   const FONT_STD = '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", Arial, sans-serif';
 
+  function escHtml(val) {
+    return String(val == null ? "" : val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function cssVar(name, fallback) {
     const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     return v || fallback;
@@ -306,8 +315,8 @@
               ? "对比基准"
               : `${gain >= 0 ? "+" : ""}${gain.toFixed(2)} pp`;
             return [
-              `<div style="font-weight:700;margin-bottom:5px;">${xName} · ${yName}</div>`,
-              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>实测净省点数率</span><strong style="font-variant-numeric:tabular-nums;color:${params.color};">${Number(v[2]).toFixed(2)}%</strong></div>`,
+              `<div style="font-weight:700;margin-bottom:5px;">${escHtml(xName)} · ${escHtml(yName)}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>实测净省点数率</span><strong style="font-variant-numeric:tabular-nums;color:${escHtml(params.color)};">${Number(v[2]).toFixed(2)}%</strong></div>`,
               `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>较原研究 E8 增益</span><strong style="font-variant-numeric:tabular-nums;">${gainStr}</strong></div>`,
               `<div style="margin-top:4px;font-size:11px;color:${th.ink3};">约束口径：δ = 2.0% 留出期全量实测</div>`
             ].join("");
@@ -645,7 +654,7 @@
             if (!matched) return "";
             return [
               `<div style="font-weight:700;margin-bottom:4px;">${isLegacy ? "原研究 E8 盲回退结构" : "Mode A-60 精确日界分流"}</div>`,
-              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>${matched.name}</span><strong style="color:${matched.color};font-variant-numeric:tabular-nums;">${Number(matched.value).toFixed(2)}%</strong></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:14px;"><span>${escHtml(matched.name)}</span><strong style="color:${escHtml(matched.color)};font-variant-numeric:tabular-nums;">${Number(matched.value).toFixed(2)}%</strong></div>`,
               `<div style="margin-top:4px;font-size:11px;color:${th.ink3};">实测样本量：69,257 中国光伏产消户-日</div>`
             ].join("");
           }
@@ -785,7 +794,7 @@
             const yi = Math.max(0, Math.min(ny - 1, Math.round(v[1])));
             const exact = grid[yi][xi];
             return [
-              `<div style="font-weight:700;margin-bottom:5px;">${yGrps[yi] || ""} · ${xInts[xi]} min 档</div>`,
+              `<div style="font-weight:700;margin-bottom:5px;">${escHtml(yGrps[yi] || "")} · ${escHtml(xInts[xi])} min 档</div>`,
               `<div style="display:flex;justify-content:space-between;gap:14px;"><span>实测复合梯形 P95 误差</span><strong style="color:${th.red};font-variant-numeric:tabular-nums;">${Number(exact).toFixed(3)}%</strong></div>`,
               `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:2px;"><span>曲面插值高度</span><strong style="font-variant-numeric:tabular-nums;">${Number(v[2]).toFixed(2)}%</strong></div>`
             ].join("");
@@ -1546,8 +1555,8 @@
             const p = params.data && params.data.raw;
             if (!p) return "";
             return [
-              `<div style="font-weight:700;margin-bottom:5px;">${p.name}</div>`,
-              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>DL/T 698 单户日流量</span><strong style="font-variant-numeric:tabular-nums;">${p.bytes} B/日</strong></div>`,
+              `<div style="font-weight:700;margin-bottom:5px;">${escHtml(p.name)}</div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px;"><span>DL/T 698 单户日流量</span><strong style="font-variant-numeric:tabular-nums;">${escHtml(p.bytes)} B/日</strong></div>`,
               `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>在线求积 P95 误差</span><strong style="color:${p.p95_err === 0 ? th.green : (p.p95_err > 2 ? th.red : th.accent)};font-variant-numeric:tabular-nums;">${Number(p.p95_err).toFixed(3)}%</strong></div>`,
               `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px;"><span>相对 15min 字节净省</span><strong style="font-variant-numeric:tabular-nums;">${Number(p.saving_pct).toFixed(2)}%</strong></div>`
             ].join("");

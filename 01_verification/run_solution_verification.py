@@ -3,8 +3,8 @@
 低压台区线损双侧对称计量与边界感知自适应降频技术方案 —— 全量实测验证脚本 (V1-V4)
 
 数据底座（与原论文/研究报告主口径严格一致）：
-1. 中国 15 台区 197,144 有效受电户-日（china_ext.npz，287,576 缓存户-日，113 扩展节点 -8..104）
-   - 时间留出切分日：2025-11-29（后半期留出 114,353 有历史户-日，与研究报告表 6-3 对齐）
+1. 中国 15 台区 197,239 有效受电户-日（china_ext.npz，287,576 缓存户-日，113 扩展节点 -8..104）
+   - 时间留出切分日：2025-11-29（后半期留出 115,038 户-日：普通 45,781 + 光伏产消 69,257，与研究报告表 6-3 对齐）
    - 无奇偶权偏置 15 min 复合梯形积分作为参考基准
 2. 德国 OPSD 9 块实测电表完整表（OPSD_household_data_15min.csv，寄存器日差参考基准）
 3. 中国 PPNTL 8,313 真实台区统计结果（PPNTL_results.json）与电力行业规约基准（industry_benchmarks.json）
@@ -981,9 +981,13 @@ def make_figures(results):
     ax.bar(xa, cold_c, bw, label="新方案：冷启动边界感知动态带（零本区历史）", color="#3182CE")
     ax.bar(xa + bw, self_c, bw, label="新方案：自标定融合动态带（严格后半期留出）", color="#2F855A")
     ax.axhline(95.0, color="#1A202C", linestyle="--", linewidth=1.3, label="95% 目标覆盖红线")
-    # 标注两个最关键的小户数薄弱台区
-    for idx_mark, name_m in [(6, "T007(2户)"), (16, "OPSD_T02(3表)")]:
-        ax.annotate(f"{name_m}\n{static_c[idx_mark]:.1f}%→{cold_c[idx_mark]:.1f}%",
+    # 动态按台区名查找关键小户数薄弱台区位置，避免更换底库时硬编码下标越界或错位
+    for target_prefix, label_m in [("T007", "T007(2户)"), ("OPSD_T02", "OPSD_T02(3表)")]:
+        matched_indices = [idx for idx, nm in enumerate(area_names) if str(nm).startswith(target_prefix)]
+        if not matched_indices:
+            continue
+        idx_mark = matched_indices[0]
+        ax.annotate(f"{label_m}\n{static_c[idx_mark]:.1f}%→{cold_c[idx_mark]:.1f}%",
                     xy=(idx_mark, cold_c[idx_mark]), xytext=(idx_mark, 58),
                     ha="center", fontsize=8.5, fontweight="bold", color="#1A365D",
                     arrowprops=dict(arrowstyle="->", color="#1A365D", lw=1.1),
@@ -1003,8 +1007,17 @@ def make_figures(results):
 
 def main():
     t0 = time.time()
+    cn_npz = os.path.join(CACHE_DIR, "china_ext.npz")
+    opsd_csv = os.path.join(CACHE_DIR, "OPSD_household_data_15min.csv")
+    missing = [p for p in (cn_npz, opsd_csv) if not os.path.exists(p)]
+    if missing:
+        print("[提示] 未检测到离线大体积原始数据缓存文件（已在 .gitignore 中排除）：")
+        for mp in missing:
+            print(f"  - {mp}")
+        print("仓库已内置预计算的 01_verification/verification_results.json 与 02_prototype/app/demo_dataset.json，平台与全部单元测试可直接运行；如需重跑全量原始验证，请将 data_cache/ 拷入项目根目录。")
+        return
     print("[1/5] Loading China 15-area cache (china_ext.npz)...")
-    d = np.load(os.path.join(CACHE_DIR, "china_ext.npz"), allow_pickle=True)
+    d = np.load(cn_npz, allow_pickle=True)
     EXT = d["EXT"]
     areas = d["area"]
     dates = d["date"]

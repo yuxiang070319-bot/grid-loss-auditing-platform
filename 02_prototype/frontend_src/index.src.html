@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>台区线损精益审计平台 · GridLoss Studio V2</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%230071E3'%3E%3Cpath d='M13 2L4 14h7l-1 8 10-12h-7z'/%3E%3C/svg%3E" />
   <style>
 /*__INJECT_CSS__*/
   </style>
@@ -501,7 +502,7 @@
       <div class="view-head">
         <div>
           <h1 class="view-title">外部数据安全接入与 AI 智能诊断中心</h1>
-          <p class="view-desc">支持 CSV / XLSX / JSON 文件上传、TTU Webhook 接入，以及挂载外部大模型 API Key 开展专家级线损归因</p>
+          <p class="view-desc">支持 CSV / TSV / TXT / XLSX / JSON / JSONL / XML / ZIP 多格式上传、TTU Webhook 接入，以及多协议大模型智能归因</p>
         </div>
         <div class="action-row">
           <button class="btn btn-ghost btn-sm" id="btnDownloadTpl" type="button">下载标准 96 点 CSV 模板</button>
@@ -528,7 +529,7 @@
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
             <div class="dropzone-title">拖拽任意格式台区数据到此处，或点击选择本地文件</div>
-            <div class="dropzone-hint">支持 CSV / TSV / TXT / Excel (.xlsx/.xls) / JSON / JSONL / XML / ZIP 批量压缩包（≤ 20 MB，纯本地闭环处理）</div>
+            <div class="dropzone-hint">在线后端支持 CSV / TSV / TXT / Excel (.xlsx 及文本/XML型 .xls) / JSON / JSONL / NDJSON / XML / ZIP（≤ 20 MB）；双击离线模式直解 CSV / TSV / TXT / JSON / JSONL</div>
           </div>
 
           <div class="upload-opts">
@@ -824,7 +825,7 @@
   <script id="embedded-data" type="application/json">/*__INJECT_DATA__*/</script>
   <!-- Apache ECharts 5 + ECharts-GL 2 (Local First, CDN Auto-Fallback) -->
   <script src="./vendor/echarts.min.js"></script>
-  <script src="./vendor/echarts-gl.min.js"></script>
+  <script src="./vendor/echarts-gl.min.js" onerror="window.__gl_load_failed=true"></script>
   <script>
     (function () {
       function loadScript(src, next) {
@@ -851,6 +852,8 @@
             if (ok2) ensureGL();
           });
         });
+      } else if (window.__gl_load_failed) {
+        ensureGL();
       }
     })();
   </script>

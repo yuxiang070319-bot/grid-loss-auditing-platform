@@ -18,7 +18,7 @@ def _json_dict() -> dict:
 
 @auth_bp.route("/register", methods=["POST"])
 def register():
-    """平台自助注册接口：支持本地部署多工程师自助注册（角色强制锁死 engineer，绝不接受客户端提权）。"""
+    """平台自助注册接口：默认分配普通只读权限（viewer），严禁客户端自行提权；需管理员二次认证后方可升级为 engineer/admin。"""
     body = _json_dict()
     raw_user = body.get("username")
     raw_pass = body.get("password")
@@ -38,8 +38,8 @@ def register():
 
     auth_svc: AuthService = current_app.extensions["auth_service"]
     try:
-        # 防提权：忽略请求体中任何 role 字段，强制锁定为 engineer
-        auth_svc.create_user(username, password, "engineer", display_name[:64], actor=f"self:{username}")
+        # 防提权：忽略请求体中任何 role 字段，自助注册默认锁定为只读 viewer（与使用说明书严格一致）
+        auth_svc.create_user(username, password, "viewer", display_name[:64], actor=f"self:{username}")
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except sqlite3.IntegrityError:
@@ -79,7 +79,7 @@ def logout():
     tok = extract_bearer_token()
     auth_svc.revoke_session_token(tok)
     resp = jsonify({"ok": True, "message": "已安全退出登录"})
-    resp.delete_cookie("gridloss_token")
+    resp.delete_cookie("gridloss_token", httponly=True, samesite="Lax")
     return resp
 
 
@@ -165,7 +165,7 @@ def _verify_admin_reauth(db: Database, admin_user_id: int, raw_password: str) ->
 @auth_bp.route("/users/<int:user_id>/role", methods=["PATCH"])
 @require_auth(roles=("admin",))
 def update_user_role(user_id: int):
-    """组织权限分配接口：仅管理员可给公司员工分配/变更角色（admin/engineer/viewer）或启停账号，支持二次密码认证。"""
+    """组织权限分配接口：仅管理员可给公司员工分配/变更角色（admin/engineer/viewer）或启停账号，强制要求管理员密码二次认证。"""
     body = _json_dict()
     new_role = body.get("role")
     is_active = body.get("is_active")
@@ -173,10 +173,9 @@ def update_user_role(user_id: int):
         return jsonify({"ok": False, "error": "角色仅允许 admin / engineer / viewer"}), 400
 
     db: Database = current_app.extensions["db"]
-    if body.get("require_reauth") or ("admin_password" in body):
-        if not _verify_admin_reauth(db, g.current_user["id"], str(body.get("admin_password") or "")):
-            db.log_audit(g.actor, "ADMIN_REAUTH_FAIL", target=f"user:{user_id}", status="DENIED")
-            return jsonify({"ok": False, "error": "管理员二次身份认证失败：请输入正确的管理员密码"}), 403
+    if not _verify_admin_reauth(db, g.current_user["id"], str(body.get("admin_password") or "")):
+        db.log_audit(g.actor, "ADMIN_REAUTH_FAIL", target=f"user:{user_id}", status="DENIED")
+        return jsonify({"ok": False, "error": "管理员二次身份认证失败：修改员工角色或状态必须提供正确的管理员密码"}), 403
 
     with db.connect() as conn:
         target = conn.execute("SELECT id, username, role, is_active FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -233,10 +232,17 @@ def delete_user(user_id: int):
 @require_auth(roles=("admin", "engineer"))
 def list_api_keys():
     db: Database = current_app.extensions["db"]
+    is_admin = g.current_user.get("role") == "admin"
     with db.connect(readonly=True) as conn:
-        rows = conn.execute(
-            "SELECT id, name, key_prefix, scope, is_active, created_at, last_used_at FROM api_keys ORDER BY id DESC"
-        ).fetchall()
+        if is_admin:
+            rows = conn.execute(
+                "SELECT id, name, key_prefix, scope, created_by, is_active, created_at, last_used_at FROM api_keys ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, name, key_prefix, scope, created_by, is_active, created_at, last_used_at FROM api_keys WHERE created_by = ? ORDER BY id DESC",
+                (g.current_user["id"],),
+            ).fetchall()
     return jsonify({"ok": True, "api_keys": [dict(r) for r in rows]})
 
 
@@ -265,7 +271,14 @@ def create_api_key():
 @require_auth(roles=("admin", "engineer"))
 def revoke_api_key(key_id: int):
     auth_svc: AuthService = current_app.extensions["auth_service"]
-    ok = auth_svc.revoke_api_key(key_id, g.actor)
-    if not ok:
+    status = auth_svc.revoke_api_key(
+        key_id,
+        actor=g.actor,
+        requester_id=g.current_user["id"],
+        is_admin=(g.current_user.get("role") == "admin"),
+    )
+    if status == "not_found":
         return jsonify({"ok": False, "error": "未找到对应接入凭证"}), 404
+    if status == "forbidden":
+        return jsonify({"ok": False, "error": "权限不足：仅凭证创建人或系统管理员可吊销该 API Key"}), 403
     return jsonify({"ok": True, "revoked_id": key_id})

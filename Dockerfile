@@ -12,14 +12,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt waitress>=3.0
+RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY 01_verification/verification_results.json /app/01_verification/verification_results.json
 COPY 01_verification/industry_benchmarks.json /app/01_verification/industry_benchmarks.json
 COPY 02_prototype /app/02_prototype
 
-# 私有化本地持久化数据卷（SQLite WAL 数据库、上传文件、密钥配置全留私网）
+# 创建非特权运行用户并授权本地持久化数据卷目录
+RUN useradd -m -u 10001 gridloss \
+    && mkdir -p /app/02_prototype/runtime_data \
+    && chown -R gridloss:gridloss /app/02_prototype/runtime_data
+
+# 私有化本地持久化数据卷（SQLite WAL 数据库、密钥配置全留私网）
 VOLUME ["/app/02_prototype/runtime_data"]
+
+USER gridloss
 
 EXPOSE 5050
 

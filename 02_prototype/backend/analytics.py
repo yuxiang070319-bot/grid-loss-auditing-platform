@@ -393,7 +393,7 @@ class AnalyticsEngine:
             for i in range(3):
                 ec_3d[i] *= (1.0 - ratio)
 
-        daily_lams = [round((es_3d[i] - ec_3d[i]) / es_3d[i] * 100.0, 4) for i in range(3)]
+        daily_lams = [round((es_3d[i] - ec_3d[i]) / max(es_3d[i], 1e-9) * 100.0, 4) for i in range(3)]
         telescoping_3d_thresh_pp = 0.35
         single_day_alert_floor_pp = 0.50
         res = self.triage.triage_area_day(

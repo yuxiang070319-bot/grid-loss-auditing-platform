@@ -180,6 +180,13 @@ python 02_prototype/app/server.py
 | `GRIDLOSS_ADMIN_PASS` | `GridLoss@2026` | 首次初始化的管理员口令 |
 | `GRIDLOSS_SESSION_TTL_HOURS` | `24` | 登录会话令牌有效期（小时） |
 | `GRIDLOSS_MAX_UPLOAD_MB` | `20` | 单次文件上传体积上限（MB） |
+| `GRIDLOSS_THREADS` | `16` | Waitress 生产服务器并发工作线程数 |
+| `GRIDLOSS_RATE_LIMIT_ENABLED` | `1` | 分层令牌桶限流保护开关（`1` 开启 / `0` 关闭） |
+| `GRIDLOSS_RATE_LIMIT_SCALE` | `1.0` | 全局限流配额缩放倍率 |
+| `GRIDLOSS_MAX_HEAVY_INFLIGHT` | `16` | 重计算接口（上传解析 / AI 诊断）最大并发背压槽位 |
+| `GRIDLOSS_HEAVY_ACQUIRE_TIMEOUT` | `0.05` | 背压槽位等待超时秒数（超限快速返回 HTTP 503） |
+| `GRIDLOSS_WORKER_POOL_SIZE` | `8` | 后台有界线程池最大工作线程数 |
+| `GRIDLOSS_TRUST_PROXY` | `0` | 仅在受信任反向代理后设为 `1` 以解析 `X-Forwarded-For` |
 
 > **安全提示**：
 > 1. 面向局域网或生产环境部署前，请务必通过 `GRIDLOSS_ADMIN_PASS` 指定强口令，或首次登录后立即调用 `/api/v1/auth/change-password` 修改默认密码；
@@ -198,15 +205,18 @@ python 02_prototype/app/server.py
 
 | 方法 | 路径 | 权限要求 | 说明 |
 | --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/register` | 公开 | 自助注册新账号（强制默认分配只读 `viewer` 角色防越权）并自动登录 |
 | `POST` | `/api/v1/auth/login` | 公开 | 账号密码登录，返回 `token` 并写入 `HttpOnly` Cookie |
 | `POST` | `/api/v1/auth/logout` | 公开 | 注销当前会话并清除 Cookie |
 | `GET` | `/api/v1/auth/me` | 已登录 | 获取当前登录用户信息与认证模式（`session` / `api_key`） |
-| `POST` | `/api/v1/auth/change-password` | 已登录 | 修改当前用户密码（新密码长度 ≥ 6 位） |
+| `POST` | `/api/v1/auth/change-password` | 已登录 | 修改当前用户密码（新密码长度 ≥ 6 位，自动注销其他终端旧会话） |
 | `GET` | `/api/v1/auth/users` | `admin` | 查询平台用户列表与角色状态 |
 | `POST` | `/api/v1/auth/users` | `admin` | 新建用户（角色支持 `admin` / `engineer` / `viewer`） |
-| `GET` | `/api/v1/auth/api-keys` | `admin`, `engineer` | 查询已签发的外部接入凭证（仅返回前缀与状态，不回显密钥） |
+| `PATCH` | `/api/v1/auth/users/<user_id>/role` | `admin`（强制二次密码认证） | 变更员工角色或启停状态（必须携带 `admin_password`） |
+| `DELETE` | `/api/v1/auth/users/<user_id>` | `admin`（强制二次密码认证） | 删除员工账号并同步吊销其会话与 API Key |
+| `GET` | `/api/v1/auth/api-keys` | `admin`, `engineer` | 查询外部接入凭证（`engineer` 仅可见本人创建项，不回显明文密钥） |
 | `POST` | `/api/v1/auth/api-keys` | `admin`, `engineer` | 签发新的 `X-API-Key`（默认 scope 为 `ingest,audit`，仅创建时返回一次明文） |
-| `DELETE` | `/api/v1/auth/api-keys/<key_id>` | `admin`, `engineer` | 立即吊销指定外部接入凭证 |
+| `DELETE` | `/api/v1/auth/api-keys/<key_id>` | `admin`, `engineer`（限本人） | 立即吊销指定外部接入凭证 |
 
 ### 2. 数据接入、文件上传与 Webhook（`/api/v1/ingest/*`）
 
@@ -215,16 +225,18 @@ python 02_prototype/app/server.py
 | `GET` | `/api/v1/ingest/template` | 公开 | 下载标准 96 点功率曲线 CSV 上传模板（UTF-8 BOM） |
 | `POST` | `/api/v1/ingest/upload` | `admin`, `engineer` 或 `X-API-Key (ingest)` | 安全上传 `.csv` / `.xlsx` / `.json`（带扩展名白名单与 NaN 门控）并执行批量 SDK 审计入库 |
 | `POST` | `/api/v1/ingest/webhook` | `admin`, `engineer` 或 `X-API-Key (ingest)` | 供 TTU / 用采前置机实时推送 JSON 负荷断面并入库审计 |
-| `GET` | `/api/v1/ingest/datasets` | 公开 | 查询最近 100 条已入库数据集摘要列表 |
-| `DELETE` | `/api/v1/ingest/datasets/<ds_id>` | `admin`, `engineer` | 删除指定数据集并记录审计日志 |
+| `GET` | `/api/v1/ingest/datasets` | 已登录或 `X-API-Key (audit)` | 查询最近 100 条已入库数据集摘要列表 |
+| `DELETE` | `/api/v1/ingest/datasets/<ds_id>` | `admin` 或上传者本人 | 删除指定数据集并记录审计日志 |
 
 ### 3. 线损审计仿真、3D 图表与运维日志（`/api/v1/audit/*`）
 
 | 方法 | 路径 | 权限要求 | 说明 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/audit/health` | 公开 | 服务健康检查，返回版本号、时间戳及用户/数据集/日志统计 |
+| `GET` | `/api/v1/audit/concurrency` | 公开 | 实时查询高并发限流、重计算背压槽位与 SQLite WAL 状态 |
+| `GET` | `/api/v1/audit/alerts` | 公开 | 获取实时线损异常红黄警报与网关拦截汇总 |
 | `GET` | `/api/v1/audit/overview` | 公开 | 获取中德全量实测基准总览与抽样电表清单 |
-| `GET` | `/api/v1/audit/charts-3d` | 公开 | 获取 3D 立体柱状图（`bar3d`）、3D 饼图（`pie3d`）、3D 误差曲面（`surface3d`）与多系列折线图数据 |
+| `GET` | `/api/v1/audit/charts-3d` | 公开 | 获取 3D 立体柱状图（`bar3d`）、3D 误差曲面（`surface3d`）及帕累托前沿/五维雷达等全景数据 |
 | `POST` | `/api/v1/audit/simulate/meter` | 公开 | 单户 Mode A / B / C 实时编码、求积误差与 DL/T 698.45 字节省流仿真 |
 | `POST` | `/api/v1/audit/simulate/symmetry` | 公开 | 四维对称契约故障注入（算子失配 / 相位偏移）与网关拦截对比仿真 |
 | `POST` | `/api/v1/audit/simulate/triage` | 公开 | 动态置信带 + 3 日 Telescoping 跨日假异常 / 真实高损二级分流仿真 |
@@ -234,10 +246,12 @@ python 02_prototype/app/server.py
 
 | 方法 | 路径 | 权限要求 | 说明 |
 | --- | --- | --- | --- |
+| `GET` | `/api/v1/ai/providers` | 公开 | 获取内置主流大模型预设清单与支持协议列表（不含任何密钥） |
 | `GET` | `/api/v1/ai/config` | 已登录 | 获取当前外部 AI 接口配置（API Key 一律掩码脱敏回显） |
-| `POST` | `/api/v1/ai/config` | `admin`, `engineer` | 保存或更新外部 OpenAI-Compatible 接口参数（`provider` / `base_url` / `model` / `api_key`） |
+| `POST` | `/api/v1/ai/config` | `admin`, `engineer` | 保存或更新大模型参数（`provider` / `protocol` / `base_url` / `model` / `api_key` / `local_only_mode`） |
 | `DELETE` | `/api/v1/ai/config/key` | `admin`, `engineer` | 清除已持久化的外部 API Key（自动切回内置专家规则引擎） |
-| `POST` | `/api/v1/ai/analyze` | 公开 / 已登录 | 基于台区上下文执行 AI 诊断；支持当次临时覆盖 `api_key`（不落盘），离线或报错时自动降级 |
+| `POST` | `/api/v1/ai/test` | `admin`, `engineer` | 安全连通性探活测试 |
+| `POST` | `/api/v1/ai/analyze` | 公开（仅本地规则）/ 已登录工程师 | 基于台区上下文执行 AI 诊断；未登录或只读账号严格锁定为本地内置专家规则引擎 |
 
 > **向后兼容路由**：原 V1 路径 `GET /api/overview`、`POST /api/simulate_meter`、`POST /api/simulate_symmetry_fault`、`POST /api/simulate_triage` 仍保持 100% 兼容。
 
@@ -302,7 +316,7 @@ with urllib.request.urlopen(req, timeout=10) as resp:
 
 平台内置标准 OpenAI-Compatible 客户端（[backend/ai_service.py](02_prototype/backend/ai_service.py)），可对接 **DeepSeek**、**OpenAI**、**通义千问（DashScope 兼容模式）**、**硅基流动** 或私有部署的 vLLM/Ollama OpenAI 兼容网关：
 
-1. **持久化配置方式**：以 `admin` 或 `engineer` 角色登录前端右上角「系统设置 → 外部 AI 接口」，或调用 `POST /api/v1/ai/config`：
+1. **持久化配置方式**：以 `admin` 或 `engineer` 角色登录前端右上角「系统设置 → AI 模型」，或调用 `POST /api/v1/ai/config`（注意：系统默认开启 `local_only_mode: true` 纯本地隐私锁，接入公网大模型需显式设为 `false`）：
 
 ```bash
 curl -s -X POST http://127.0.0.1:5058/api/v1/ai/config \
@@ -312,7 +326,8 @@ curl -s -X POST http://127.0.0.1:5058/api/v1/ai/config \
     "provider": "deepseek",
     "base_url": "https://api.deepseek.com/v1",
     "model": "deepseek-chat",
-    "api_key": "sk-xxxxxxxxxxxxxxxx"
+    "api_key": "sk-xxxxxxxxxxxxxxxx",
+    "local_only_mode": false
   }'
 ```
 
@@ -328,7 +343,7 @@ curl -s -X POST http://127.0.0.1:5058/api/v1/ai/config \
 ### 自动化测试与验证命令
 
 ```bash
-# 1. 运行边端 SDK 单元测试（7 项核心用例）+ 200 户台区 TTU 内存/时延基准
+# 1. 运行边端 SDK 单元测试（8 项核心用例）+ 200 户台区 TTU 内存/时延基准
 python 02_prototype/tests/test_sdk.py
 
 # 2. 运行 V2 后端全链路集成测试（鉴权、RBAC、CSV/XLSX/JSON 上传、安全拦截、Webhook、AI 脱敏、3D 图表）

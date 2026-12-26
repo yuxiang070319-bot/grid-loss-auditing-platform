@@ -241,32 +241,96 @@ def _validate_auth_header(auth_header: Optional[str]) -> str:
     return h
 
 
+def _is_dangerous_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """拦截云主机元数据（169.254.169.254 / 100.100.100.200）、链路本地、未指定地址、多播与保留网段。"""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address):
+        # 拦截 CGNAT / 阿里云元数据网段 100.64.0.0/10 及 0.0.0.0/8
+        if ip in ipaddress.ip_network("100.64.0.0/10") or ip in ipaddress.ip_network("0.0.0.0/8"):
+            return True
+    return False
+
+
 def _is_localhost_url(url: str) -> bool:
-    u = (url or "").strip().lower()
-    return u.startswith((
-        "http://127.0.0.1",
-        "http://localhost",
-        "https://127.0.0.1",
-        "https://localhost",
-        "http://[::1]",
-        "http://host.docker.internal",
-        "https://host.docker.internal",
-    ))
-
-
-def _is_local_or_private_url(url: str) -> bool:
-    """判定目标端点是否位于本机回环、Docker 宿主机网关或局域网私有网段（用于纯本地隐私锁防数据外传云端）。"""
     try:
         parsed = urllib.parse.urlparse((url or "").strip())
         host = (parsed.hostname or "").strip().lower()
+        return host in ("127.0.0.1", "localhost", "::1", "host.docker.internal", "host.containers.internal")
+    except ValueError:
+        return False
+
+
+def _is_local_or_private_url(url: str) -> bool:
+    """判定目标端点是否位于安全本机回环、容器宿主机网关或局域网私有推理机（严格排除 169.254/100.64/0.0.0.0 等元数据危险地址）。"""
+    try:
+        parsed = urllib.parse.urlparse((url or "").strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
         if not host:
             return False
-        if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal", "host.containers.internal") or host.endswith(".local"):
+        if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal", "host.containers.internal"):
             return True
         ip = ipaddress.ip_address(host)
+        if _is_dangerous_ip(ip):
+            return False
         return bool(ip.is_loopback or ip.is_private)
     except ValueError:
         return False
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁用出站 HTTP 30x 自动重定向，防止通过公网 302 跳转至内网或云元数据端点绕过 SSRF 校验。"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"安全策略拒绝跟随上游 HTTP {code} 重定向", headers, fp)
+
+
+def _validate_outbound_endpoint(endpoint: str, allow_private: bool) -> None:
+    """出站请求前对目标 URL 进行协议、主机与 DNS 解析 IP 安全校验（防 SSRF / 云元数据探测）。"""
+    import socket
+
+    parsed = urllib.parse.urlparse((endpoint or "").strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("上游大模型地址仅允许 http:// 或 https:// 协议")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("上游大模型地址缺少有效主机名")
+
+    if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal", "host.containers.internal"):
+        return
+
+    # 若字面量即为 IP，直接校验
+    try:
+        lit_ip = ipaddress.ip_address(host)
+    except ValueError:
+        lit_ip = None
+
+    if lit_ip is not None:
+        if _is_dangerous_ip(lit_ip):
+            raise ValueError(f"安全门控已拦截受限保留/元数据地址: {host}")
+        if (lit_ip.is_private or lit_ip.is_loopback) and not allow_private:
+            raise ValueError(f"外部云端模式下禁止通过自定义地址访问内网私有 IP: {host}")
+        return
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise RuntimeError(f"域名解析失败 ({host}): {exc}") from None
+
+    for info in infos:
+        addr_str = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        if _is_dangerous_ip(ip_obj):
+            raise ValueError(f"安全门控已拦截解析至保留/元数据网段的域名: {host} -> {addr_str}")
+        if (ip_obj.is_private or ip_obj.is_loopback) and not allow_private:
+            raise ValueError(f"安全门控已拦截解析至内网私有地址的外部域名: {host} -> {addr_str}")
 
 
 def _extract_text_from_content_field(val: Any) -> str:
@@ -556,11 +620,14 @@ class AIService:
             return endpoint, headers, payload
 
         if proto == "gemini_native":
+            if any(ch in model for ch in ("?", "#", "\\", " ")) or ".." in model:
+                raise ValueError("Gemini 模型名称包含非法路径或查询字符")
             if ":generateContent" in base:
                 endpoint = base
             else:
-                model_path = model if model.startswith("models/") else f"models/{model}"
-                endpoint = f"{base}/{model_path}:generateContent"
+                raw_path = model if model.startswith("models/") else f"models/{model}"
+                safe_path = "/".join(urllib.parse.quote(seg, safe=".-_:") for seg in raw_path.split("/") if seg)
+                endpoint = f"{base}/{safe_path}:generateContent"
             if key:
                 hdr_name = custom_hdr or "x-goog-api-key"
                 headers[hdr_name] = key
@@ -665,8 +732,9 @@ class AIService:
         user_prompt: str,
         auth_header: Optional[str] = None,
         timeout: float = 25.0,
+        allow_private: bool = False,
     ) -> str:
-        """统一多协议大模型请求路由器：构造请求、发起 HTTPS/HTTP 调用并解析文本回复。"""
+        """统一多协议大模型请求路由器：构造请求、执行 SSRF 安全校验、发起禁用重定向的 HTTP 调用并解析回复。"""
         endpoint, headers, payload_dict = self._build_protocol_request(
             protocol=protocol,
             base_url=base_url,
@@ -676,6 +744,7 @@ class AIService:
             user_prompt=user_prompt,
             auth_header=auth_header,
         )
+        _validate_outbound_endpoint(endpoint, allow_private=allow_private)
         raw_payload = json.dumps(payload_dict, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             endpoint,
@@ -683,13 +752,16 @@ class AIService:
             headers=headers,
             method="POST",
         )
+        opener = urllib.request.build_opener(_NoRedirectHandler)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw_text = resp.read().decode("utf-8", errors="replace")
+            with opener.open(req, timeout=timeout) as resp:
+                raw_text = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+        except ValueError:
+            raise
         except urllib.error.HTTPError as exc:
             err_body = ""
             try:
-                err_body = exc.read().decode("utf-8", errors="replace")[:180]
+                err_body = exc.read(512).decode("utf-8", errors="replace")[:180]
             except Exception:
                 pass
             raise RuntimeError(
@@ -701,8 +773,6 @@ class AIService:
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError:
-            if normalize_protocol(protocol) == "custom_http" and raw_text.strip():
-                return raw_text.strip()
             raise RuntimeError("上游大模型返回了非 JSON 响应体") from None
 
         return self._extract_protocol_response(protocol, parsed)
@@ -715,7 +785,8 @@ class AIService:
         override_model: Optional[str] = None,
         override_key: Optional[str] = None,
         override_auth_header: Optional[str] = None,
-    ) -> Dict[str, str]:
+        override_local_only: Optional[bool] = None,
+    ) -> Dict[str, Any]:
         row = self._read_raw_settings()
         provider = (override_provider or "").strip() or row["provider"]
         preset = PROVIDER_PRESETS.get(provider.lower())
@@ -730,12 +801,18 @@ class AIService:
         else:
             protocol = normalize_protocol(row.get("protocol"), provider)
 
-        base_url = (override_base or "").strip().rstrip("/")
-        if not base_url:
-            if provider_changed and preset and preset.get("base_url"):
-                base_url = str(preset["base_url"]).rstrip("/")
-            else:
-                base_url = row["base_url"].rstrip("/")
+        saved_base = row["base_url"].rstrip("/")
+        preset_base = str(preset["base_url"]).rstrip("/") if (preset and preset.get("base_url")) else ""
+        clean_override_base = (override_base or "").strip().rstrip("/")
+        if clean_override_base:
+            base_url = clean_override_base
+        elif provider_changed and preset_base:
+            base_url = preset_base
+        else:
+            base_url = saved_base
+
+        # 防存储密钥外带窃取：若调用方覆盖了自定义 base_url（与库内保存地址不同），禁止自动附带库内已存 api_key
+        base_overridden_to_untrusted = bool(clean_override_base and clean_override_base != saved_base)
 
         model = (override_model or "").strip()
         if not model:
@@ -746,6 +823,8 @@ class AIService:
 
         api_key = (override_key or "").strip()
         if not api_key and not provider_changed:
+            if base_overridden_to_untrusted and row["api_key"].strip():
+                raise ValueError("出于密钥防泄漏安全保护，临时更改 Base URL 时必须同时提供对应的 API Key，禁止携带系统已存密钥发往未知地址")
             api_key = row["api_key"].strip()
 
         if override_auth_header is not None:
@@ -755,6 +834,8 @@ class AIService:
         else:
             auth_header = (row.get("auth_header") or "").strip()
 
+        local_only_val = bool(row.get("local_only_mode", 1)) if override_local_only is None else bool(override_local_only)
+
         return {
             "provider": provider,
             "protocol": protocol,
@@ -762,7 +843,7 @@ class AIService:
             "model": model,
             "api_key": api_key,
             "auth_header": auth_header,
-            "local_only_mode": bool(row.get("local_only_mode", 1)),
+            "local_only_mode": local_only_val,
         }
 
     def _rule_based_expert_report(self, context: Dict[str, Any], question: str) -> str:
@@ -800,7 +881,7 @@ class AIService:
             f"   - 若为存量零改规约台区，建议在 TTU 边侧启用 Mode A（精确日界残差闭环），预计净省上报点数约 {save_a}% 且 100% 满足单日误差上限；",
             f"   - 若支持轻量扩展字段（每户每日 +6 B），强烈推荐 Mode B（零点单标量配平），净省约 {save_b}% 且单日求积误差归零。",
             "4. 线损防误报治理：务必通过边端四维对称契约网关锁定供售双侧同用无偏置复合梯形算子与零相位对齐，并在云侧叠加 3 日 Telescoping 累计检验剥离跨日转移假异常。",
-            "（提示：当前为内置确定性专家引擎输出；在右上角「系统设置 → 外部 AI 接口」填入 OpenAI / Gemini / DeepSeek / 豆包 / 通义千问 / Claude 等任意协议 API Key 后，即可实时调用外部大模型开展深度自然语言诊断。）",
+            "（提示：当前为内置确定性专家引擎输出；在右上角「系统设置 → AI 模型」填入 OpenAI / Gemini / DeepSeek / 豆包 / 通义千问 / Claude 等任意协议 API Key 并取消纯本地隐私锁后，即可实时调用外部大模型开展深度自然语言诊断。）",
         ]
         return "\n".join(lines)
 
@@ -813,6 +894,7 @@ class AIService:
         override_model: Optional[str] = None,
         override_key: Optional[str] = None,
         override_auth_header: Optional[str] = None,
+        override_local_only: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """安全探活测试：绝不泄露明文 Key；未配 Key 时明确提示离线专家规则引擎模式。"""
         params = self._resolve_runtime_params(
@@ -822,6 +904,7 @@ class AIService:
             override_model=override_model,
             override_key=override_key,
             override_auth_header=override_auth_header,
+            override_local_only=override_local_only,
         )
         provider = params["provider"]
         protocol = params["protocol"]
@@ -877,6 +960,7 @@ class AIService:
                 user_prompt="连通性探活测试，请简短回复 OK。",
                 auth_header=auth_header,
                 timeout=12.0,
+                allow_private=bool(params.get("local_only_mode", True)) or _is_localhost_url(base_url),
             )
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             self.db.log_audit(
@@ -934,6 +1018,7 @@ class AIService:
         override_protocol: Optional[str] = None,
         override_auth_header: Optional[str] = None,
         override_provider: Optional[str] = None,
+        override_local_only: Optional[bool] = None,
     ) -> Dict[str, Any]:
         params = self._resolve_runtime_params(
             override_provider=override_provider,
@@ -942,6 +1027,7 @@ class AIService:
             override_model=override_model,
             override_key=override_key,
             override_auth_header=override_auth_header,
+            override_local_only=override_local_only,
         )
         provider = params["provider"]
         protocol = params["protocol"]
@@ -995,6 +1081,7 @@ class AIService:
                 user_prompt=user_prompt,
                 auth_header=auth_header,
                 timeout=25.0,
+                allow_private=bool(params.get("local_only_mode", True)) or _is_localhost_url(base_url),
             )
             self.db.log_audit(
                 actor,

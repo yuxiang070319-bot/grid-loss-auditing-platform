@@ -90,6 +90,7 @@ def test_connection():
             override_model=body.get("model"),
             override_key=body.get("api_key"),
             override_auth_header=body.get("auth_header"),
+            override_local_only=body.get("local_only_mode"),
         )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -98,7 +99,13 @@ def test_connection():
 
 @ai_bp.route("/analyze", methods=["POST"])
 def analyze():
-    """支持已登录用户或演示会话调用；如传入临时 override 参数仅用于当次请求，不落盘。"""
+    """
+    智能诊断分析端点：
+      - 已登录 admin / engineer：可按配置调用外部或本地大模型；
+      - 未登录访客或只读 viewer：严格锁定为纯本地确定性专家规则引擎（禁止触发出站请求或读取库内 API Key）。
+    """
+    from ..auth import AuthService, extract_bearer_token
+
     raw_body = request.get_json(silent=True)
     if raw_body is not None and not isinstance(raw_body, dict):
         return jsonify({"ok": False, "error": "请求体须为 JSON 对象"}), 400
@@ -106,20 +113,44 @@ def analyze():
     ctx = body.get("context")
     if ctx is not None and not isinstance(ctx, dict):
         return jsonify({"ok": False, "error": "参数 context 须为 JSON 对象"}), 400
+
+    auth_svc: AuthService = current_app.extensions["auth_service"]
+    tok = extract_bearer_token()
+    user = auth_svc.verify_session_token(tok) if tok else None
+
+    has_external_override = any(
+        body.get(k) not in (None, "")
+        for k in ("api_key", "base_url", "model", "protocol", "auth_header", "provider")
+    )
+    if (not user) and has_external_override:
+        return jsonify({"ok": False, "error": "未登录或凭证已失效：调用自定义大模型参数请先登录工程师或管理员账号"}), 401
+    if user and user.get("role") not in ("admin", "engineer") and has_external_override:
+        return jsonify({"ok": False, "error": "权限不足：只读账号（viewer）不可自定义外部大模型连接参数"}), 403
+
     svc: AIService = current_app.extensions["ai_service"]
-    actor = getattr(g, "actor", "workspace_user")
+    can_use_llm = bool(user and user.get("role") in ("admin", "engineer"))
+    actor = user["username"] if user else "guest_preview"
     try:
-        res = svc.analyze(
-            context=ctx or {},
-            question=str(body.get("question", "")),
-            actor=actor,
-            override_key=body.get("api_key"),
-            override_base=body.get("base_url"),
-            override_model=body.get("model"),
-            override_protocol=body.get("protocol"),
-            override_auth_header=body.get("auth_header"),
-            override_provider=body.get("provider"),
-        )
+        if not can_use_llm:
+            res = svc.analyze(
+                context=ctx or {},
+                question=str(body.get("question", "")),
+                actor=actor,
+                override_provider="builtin_expert",
+            )
+        else:
+            res = svc.analyze(
+                context=ctx or {},
+                question=str(body.get("question", "")),
+                actor=actor,
+                override_key=body.get("api_key"),
+                override_base=body.get("base_url"),
+                override_model=body.get("model"),
+                override_protocol=body.get("protocol"),
+                override_auth_header=body.get("auth_header"),
+                override_provider=body.get("provider"),
+                override_local_only=body.get("local_only_mode"),
+            )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, **res})
